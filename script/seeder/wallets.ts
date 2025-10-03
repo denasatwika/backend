@@ -49,22 +49,30 @@ export async function seedWallets() {
       walletType: "walletconnect",
     },
     {
-      employeeEmail: "fajar.manager@example.com",
-      address: "0x6666666666666666666666666666666666666666",
+      employeeEmail: "greatta.agatha@example.com",
+      address: "0x9c82068Fe05B7Af566cA458f9a9b78EF68C1a62E",
       isPrimary: true,
       isVerified: true,
-      nickname: "Fajar Ops",
+      nickname: "Tata HR",
       walletType: "metamask",
     },
   ] as const
 
   for (const row of items) {
     const employeeId = await getEmployeeId(row.employeeEmail)
+    const normalisedAddress = row.address.toLowerCase()
 
-    await ensureBy(db, wallets, whereEq(wallets.address, row.address), {
+    if (row.address !== normalisedAddress) {
+      await db
+        .update(wallets)
+        .set({ address: normalisedAddress, updatedAt: new Date() })
+        .where(eq(wallets.address, row.address))
+    }
+
+    await ensureBy(db, wallets, whereEq(wallets.address, normalisedAddress), {
       id: randomUUID(),
       employeeId,
-      address: row.address,
+      address: normalisedAddress,
       isPrimary: row.isPrimary,
       isVerified: row.isVerified,
       nickname: row.nickname,
@@ -74,6 +82,6 @@ export async function seedWallets() {
       updatedAt: new Date(),
     })
 
-    console.log(`💳 wallets: ensured ${row.address}`)
+    console.log(`💳 wallets: ensured ${normalisedAddress}`)
   }
 }

@@ -86,7 +86,7 @@ const approvalSeeds: readonly ApprovalSeed[] = [
   {
     id: 'bbbbbbb2-bbbb-4bbb-8bbb-bbbbbbbbbbb2',
     requestCode: 'REQ-LV-001',
-    approverEmail: 'fajar.manager@example.com',
+    approverEmail: 'greatta.agatha@example.com',
     approverLevel: 'HR',
     stage: 1,
     status: 'PENDING',

@@ -74,7 +74,7 @@ const items: readonly EmployeeSeed[] = [
     isActive: true,
   },
   {
-    fullName: "Alex Mabar",
+    fullName: "Alex Requester",
     email: "alex.mabar@example.com",
     phone: "+62-812-345-678",
     employmentType: "FULL_TIME",
@@ -83,8 +83,8 @@ const items: readonly EmployeeSeed[] = [
     isActive: true,
   },
   {
-    fullName: "Fajar Operations Manager",
-    email: "fajar.manager@example.com",
+    fullName: "Greatta Agatha",
+    email: "greatta.agatha@example.com",
     phone: "+62-811-666-666",
     employmentType: "FULL_TIME",
     level: "HR",
