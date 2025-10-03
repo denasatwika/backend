@@ -1,121 +1,198 @@
-// lib/db/schema.ts - Complete schema with requests
-import {pgTable, uuid, varchar, boolean, timestamp, text, integer, date} from 'drizzle-orm/pg-core';
+// lib/db/schema.ts
+import {
+    pgTable, uuid, varchar, boolean, timestamp, text, integer, date, time,
+    index, uniqueIndex, check, pgEnum
+} from 'drizzle-orm/pg-core'
+import { sql } from 'drizzle-orm'
 
-export const employmentType = ['FULL_TIME', 'PROBATION', 'INTERN'] as const;
-export const employeeLevel = ['EMPLOYEE', 'SUPERVISOR', 'CHIEF', 'HR'] as const;
-export const requestType = ['OVERTIME', 'LEAVE'] as const;
-export const requestStatus = ['PENDING', 'APPROVED', 'REJECTED', 'CANCELLED'] as const;
-export const leaveType = ['ANNUAL', 'SICK', 'UNPAID', 'EMERGENCY', 'MATERNITY', 'PATERNITY'] as const;
+/* ================================
+   ENUMS (real Postgres enums)
+================================ */
+export const employmentTypeEnum = pgEnum('employment_type', [
+    'FULL_TIME', 'PROBATION', 'INTERN',
+])
 
-// ================================
-// 🏢 MASTER DATA TABLES
-// ================================
+export const employeeLevelEnum = pgEnum('employee_level', [
+    'EMPLOYEE', 'SUPERVISOR', 'CHIEF', 'HR',
+])
 
+export const requestTypeEnum = pgEnum('request_type', [
+    'OVERTIME', 'LEAVE',
+])
+
+export const requestStatusEnum = pgEnum('request_status', [
+    'PENDING', 'APPROVED', 'REJECTED', 'CANCELLED',
+])
+
+export const leaveTypeEnum = pgEnum('leave_type', [
+    'ANNUAL', 'SICK', 'UNPAID', 'EMERGENCY', 'MATERNITY', 'PATERNITY',
+])
+
+/* ================================
+   🏢 MASTER DATA
+================================ */
 export const departments = pgTable('departments', {
     id: uuid('id').primaryKey().defaultRandom(),
     name: varchar('name', { length: 100 }).notNull(),
     code: varchar('code', { length: 10 }).notNull().unique(),
     description: text('description'),
-});
+})
 
-// ================================
-// 👥 EMPLOYEES
-// ================================
-
+/* ================================
+   👥 EMPLOYEES
+================================ */
 export const employees = pgTable('employees', {
     id: uuid('id').primaryKey().defaultRandom(),
     fullName: varchar('full_name', { length: 100 }).notNull(),
     email: varchar('email', { length: 255 }).notNull().unique(),
     phone: varchar('phone', { length: 20 }).notNull(),
-    employmentType: text('employment_type', { enum: employmentType }).notNull(),
-    level: text('level', { enum: employeeLevel }).notNull(),
-    departmentId: uuid('department_id').references(() => departments.id).notNull(),
-    isActive: boolean('is_active').default(true),
-    createdAt: timestamp('created_at').defaultNow(),
-    updatedAt: timestamp('updated_at').defaultNow(),
-});
+    employmentType: employmentTypeEnum('employment_type').notNull(),
+    level: employeeLevelEnum('level').notNull(),
+    departmentId: uuid('department_id')
+        .references(() => departments.id, { onDelete: 'restrict' })
+        .notNull(),
+    isActive: boolean('is_active').notNull().default(true),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow(),
+})
 
+/* ================================
+   👛 WALLETS
+   — store addresses LOWERCASE in app code
+================================ */
 export const wallets = pgTable('wallets', {
     id: uuid('id').primaryKey().defaultRandom(),
-    employeeId: uuid('employee_id').references(() => employees.id).notNull(),
-    address: varchar('address', { length: 42 }).notNull().unique(),
-    isPrimary: boolean('is_primary').default(false),
-    isVerified: boolean('is_verified').default(false),
+    employeeId: uuid('employee_id')
+        .references(() => employees.id, { onDelete: 'cascade' })
+        .notNull(),
+    address: varchar('address', { length: 42 }).notNull(), // 0x + 40 hex
+    isPrimary: boolean('is_primary').notNull().default(false),
+    isVerified: boolean('is_verified').notNull().default(false),
     nickname: varchar('nickname', { length: 100 }),
     walletType: varchar('wallet_type', { length: 50 }),
-    lastUsedAt: timestamp('last_used_at'),
-    createdAt: timestamp('created_at').defaultNow(),
-    updatedAt: timestamp('updated_at').defaultNow(),
-});
+    lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow(),
+}, (t) => [
+    // case-insensitive uniqueness
+    uniqueIndex('ux_wallets_address_lower').on(sql`lower(${t.address})`),
 
-// ================================
-// 🔐 AUTHENTICATION SYSTEM
-// ================================
+    // at most one primary wallet per employee
+    uniqueIndex('ux_wallets_primary_per_employee')
+        .on(t.employeeId)
+        .where(sql`${t.isPrimary} = true`),
 
+    index('ix_wallets_employee').on(t.employeeId),
+])
+
+/* ================================
+   🔐 AUTH (nonce + optional sessions)
+================================ */
 export const authNonces = pgTable('auth_nonces', {
     id: uuid('id').primaryKey().defaultRandom(),
-    walletAddress: varchar('wallet_address', { length: 42 }).notNull(),
-    nonce: varchar('nonce', { length: 100 }).notNull().unique(),
-    message: text('message').notNull(),
-    expiresAt: timestamp('expires_at').notNull(),
-    used: boolean('used').default(false),
-    createdAt: timestamp('created_at').defaultNow(),
-});
+    walletAddress: varchar('wallet_address', { length: 42 }).notNull(), // store LOWERCASE
+    nonce: varchar('nonce', { length: 160 }).notNull().unique(),
+    message: text('message').notNull(), // exact message to sign
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    usedAt: timestamp('used_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow(),
+}, (t) => [
+    index('ix_auth_nonces_addr').on(t.walletAddress),
+    index('ix_auth_nonces_expiry').on(t.expiresAt),
+])
 
+// Keep this table if you want refresh tokens / forced logout control.
+// If you go stateless JWT-only, you can drop it.
 export const userSessions = pgTable('user_sessions', {
     id: uuid('id').primaryKey().defaultRandom(),
-    employeeId: uuid('employee_id').references(() => employees.id).notNull(),
+    employeeId: uuid('employee_id')
+        .references(() => employees.id, { onDelete: 'cascade' })
+        .notNull(),
     walletAddress: varchar('wallet_address', { length: 42 }).notNull(),
     sessionToken: varchar('session_token', { length: 500 }).notNull().unique(),
     refreshToken: varchar('refresh_token', { length: 500 }).unique(),
-    expiresAt: timestamp('expires_at').notNull(),
-    lastActivity: timestamp('last_activity').defaultNow(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    lastActivity: timestamp('last_activity', { withTimezone: true }).defaultNow(),
     ipAddress: varchar('ip_address', { length: 45 }),
     userAgent: text('user_agent'),
-    isActive: boolean('is_active').default(true),
-    createdAt: timestamp('created_at').defaultNow(),
-});
+    isActive: boolean('is_active').notNull().default(true),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow(),
+}, (t) => [
+    index('ix_sessions_employee_active')
+        .on(t.employeeId)
+        .where(sql`${t.isActive} = true`),
+])
 
-// ================================
-// 📝 REQUESTS SYSTEM
-// ================================
-
+/* ================================
+   📝 REQUESTS
+   — use Postgres date/time types for sane checks
+================================ */
 export const requests = pgTable('requests', {
     id: uuid('id').primaryKey().defaultRandom(),
-    requesterId: uuid('requester_id').references(() => employees.id).notNull(),
-    type: text('type', { enum: requestType }).notNull(),
-    status: text('status', { enum: requestStatus }).notNull().default('PENDING'),
-    
-    // For OVERTIME requests
+    requesterId: uuid('requester_id')
+        .references(() => employees.id, { onDelete: 'restrict' })
+        .notNull(),
+    type: requestTypeEnum('type').notNull(),
+    status: requestStatusEnum('status').notNull().default('PENDING'),
+
+    // OVERTIME
     overtimeDate: date('overtime_date'),
-    overtimeStartTime: varchar('overtime_start_time', { length: 5 }), // HH:MM format
-    overtimeEndTime: varchar('overtime_end_time', { length: 5 }),
+    overtimeStartTime: time('overtime_start_time'), // HH:MM:ss
+    overtimeEndTime: time('overtime_end_time'),
     overtimeHours: integer('overtime_hours'),
     overtimeReason: text('overtime_reason'),
-    
-    // For LEAVE requests
-    leaveType: text('leave_type', { enum: leaveType }),
+
+    // LEAVE
+    leaveType: leaveTypeEnum('leave_type'),
     leaveStartDate: date('leave_start_date'),
     leaveEndDate: date('leave_end_date'),
     leaveDays: integer('leave_days'),
     leaveReason: text('leave_reason'),
-    
-    // Common fields
+
+    // Common
     notes: text('notes'),
     attachmentUrl: varchar('attachment_url', { length: 500 }),
-    
-    createdAt: timestamp('created_at').defaultNow(),
-    updatedAt: timestamp('updated_at').defaultNow(),
-});
 
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow(),
+}, (t) => [
+    index('ix_requests_requester').on(t.requesterId),
+    index('ix_requests_type').on(t.type),
+
+    // if both times present then end > start
+    check('chk_overtime_time',
+        sql`(${t.overtimeStartTime} IS NULL OR ${t.overtimeEndTime} IS NULL)
+        OR (${t.overtimeEndTime} > ${t.overtimeStartTime})`
+    ),
+
+    // if both dates present then end >= start
+    check('chk_leave_dates',
+        sql`(${t.leaveStartDate} IS NULL OR ${t.leaveEndDate} IS NULL)
+        OR (${t.leaveEndDate} >= ${t.leaveStartDate})`
+    ),
+])
+
+/* ================================
+   ✅ APPROVALS
+================================ */
 export const approvals = pgTable('approvals', {
     id: uuid('id').primaryKey().defaultRandom(),
-    requestId: uuid('request_id').references(() => requests.id).notNull(),
-    approverId: uuid('approver_id').references(() => employees.id).notNull(),
-    approverLevel: text('approver_level', { enum: employeeLevel }).notNull(),
+    requestId: uuid('request_id')
+        .references(() => requests.id, { onDelete: 'cascade' })
+        .notNull(),
+    approverId: uuid('approver_id')
+        .references(() => employees.id, { onDelete: 'restrict' })
+        .notNull(),
+    approverLevel: employeeLevelEnum('approver_level').notNull(),
     stage: integer('stage').notNull(), // 1, 2, 3
-    status: text('status', { enum: requestStatus }).notNull().default('PENDING'),
+    status: requestStatusEnum('status').notNull().default('PENDING'),
     comments: text('comments'),
-    decidedAt: timestamp('decided_at'),
-    createdAt: timestamp('created_at').defaultNow(),
-});
+    decidedAt: timestamp('decided_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow(),
+}, (t) => [
+    index('ix_approvals_request').on(t.requestId),
+    // exactly one row per stage per request
+    uniqueIndex('ux_approvals_request_stage').on(t.requestId, t.stage),
+    // optional: block same approver twice in same stage for same request
+    uniqueIndex('ux_approvals_request_approver_stage').on(t.requestId, t.approverId, t.stage),
+])

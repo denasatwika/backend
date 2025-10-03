@@ -9,20 +9,20 @@ import { db } from '../db/db'
 import {
   approvals,
   employees,
-  employeeLevel,
-  leaveType,
-  requestStatus,
-  requestType,
+  employeeLevelEnum,
+  leaveTypeEnum,
+  requestStatusEnum,
+  requestTypeEnum,
   requests,
 } from '../db/schema'
 
 type RequestRow = InferSelectModel<typeof requests>
 type ApprovalRow = InferSelectModel<typeof approvals>
 
-const RequestType = z.enum(requestType)
-const RequestStatus = z.enum(requestStatus)
-const LeaveType = z.enum(leaveType)
-const EmployeeLevel = z.enum(employeeLevel)
+const RequestType = z.enum(requestTypeEnum.enumValues)
+const RequestStatus = z.enum(requestStatusEnum.enumValues)
+const LeaveType = z.enum(leaveTypeEnum.enumValues)
+const EmployeeLevel = z.enum(employeeLevelEnum.enumValues)
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
 
@@ -47,7 +47,19 @@ const RequestResponse = z.object({
   updatedAt: z.string().datetime().nullable(),
 })
 
-const ApprovalsArray = z
+const ApprovalResponse = z.object({
+  id: z.string().uuid(),
+  requestId: z.string().uuid(),
+  approverId: z.string().uuid(),
+  approverLevel: EmployeeLevel,
+  stage: z.number().int(),
+  status: RequestStatus,
+  comments: z.string().nullable(),
+  decidedAt: z.string().datetime().nullable(),
+  createdAt: z.string().datetime().nullable(),
+})
+
+const ApprovalsSeed = z
   .array(
     z.object({
       approverId: z.string().uuid(),
@@ -68,7 +80,7 @@ const OvertimeCreate = z.object({
   overtimeReason: z.string().max(2000),
   notes: z.string().max(2000).optional(),
   attachmentUrl: z.string().url().optional(),
-  approvals: ApprovalsArray,
+  approvals: ApprovalsSeed,
 })
 
 const LeaveCreate = z.object({
@@ -81,7 +93,7 @@ const LeaveCreate = z.object({
   leaveReason: z.string().max(2000),
   notes: z.string().max(2000).optional(),
   attachmentUrl: z.string().url().optional(),
-  approvals: ApprovalsArray,
+  approvals: ApprovalsSeed,
 })
 
 const RequestCreate = z.discriminatedUnion('type', [OvertimeCreate, LeaveCreate]).openapi('RequestCreate')
@@ -104,37 +116,40 @@ const ApprovalCreate = z
   })
   .openapi('ApprovalCreate')
 
-const ApprovalResponse = z.object({
-  id: z.string().uuid(),
-  requestId: z.string().uuid(),
-  approverId: z.string().uuid(),
-  approverLevel: EmployeeLevel,
-  stage: z.number().int(),
-  status: RequestStatus,
-  comments: z.string().nullable(),
-  decidedAt: z.string().datetime().nullable(),
-  createdAt: z.string().datetime().nullable(),
-})
+const toDate = (value: string) => new Date(`${value}T00:00:00.000Z`)
+const toTime = (value: string) => `${value}:00`
+
+const asDateString = (value: Date | string | null | undefined) => {
+  if (!value) return null
+  if (value instanceof Date) return value.toISOString().slice(0, 10)
+  return value
+}
+
+const asDateTimeString = (value: Date | string | null | undefined) => {
+  if (!value) return null
+  if (value instanceof Date) return value.toISOString()
+  return value
+}
 
 const mapRequest = (row: RequestRow) => ({
   id: row.id,
   requesterId: row.requesterId,
   type: row.type,
   status: row.status,
-  overtimeDate: row.overtimeDate ?? null,
-  overtimeStartTime: row.overtimeStartTime,
-  overtimeEndTime: row.overtimeEndTime,
+  overtimeDate: asDateString(row.overtimeDate),
+  overtimeStartTime: row.overtimeStartTime ? row.overtimeStartTime.slice(0, 5) : null,
+  overtimeEndTime: row.overtimeEndTime ? row.overtimeEndTime.slice(0, 5) : null,
   overtimeHours: row.overtimeHours,
   overtimeReason: row.overtimeReason,
   leaveType: row.leaveType,
-  leaveStartDate: row.leaveStartDate ?? null,
-  leaveEndDate: row.leaveEndDate ?? null,
+  leaveStartDate: asDateString(row.leaveStartDate),
+  leaveEndDate: asDateString(row.leaveEndDate),
   leaveDays: row.leaveDays,
   leaveReason: row.leaveReason,
   notes: row.notes,
   attachmentUrl: row.attachmentUrl,
-  createdAt: row.createdAt ? row.createdAt.toISOString() : null,
-  updatedAt: row.updatedAt ? row.updatedAt.toISOString() : null,
+  createdAt: asDateTimeString(row.createdAt),
+  updatedAt: asDateTimeString(row.updatedAt),
 })
 
 const mapApproval = (row: ApprovalRow) => ({
@@ -145,8 +160,8 @@ const mapApproval = (row: ApprovalRow) => ({
   stage: row.stage,
   status: row.status,
   comments: row.comments,
-  decidedAt: row.decidedAt ? row.decidedAt.toISOString() : null,
-  createdAt: row.createdAt ? row.createdAt.toISOString() : null,
+  decidedAt: asDateTimeString(row.decidedAt),
+  createdAt: asDateTimeString(row.createdAt),
 })
 
 export function registerRequestRoutes(app: OpenAPIHono) {
@@ -218,9 +233,9 @@ export function registerRequestRoutes(app: OpenAPIHono) {
         payload.type === 'OVERTIME'
           ? {
               ...base,
-              overtimeDate: payload.overtimeDate,
-              overtimeStartTime: payload.overtimeStartTime,
-              overtimeEndTime: payload.overtimeEndTime,
+              overtimeDate: toDate(payload.overtimeDate).toISOString(),
+              overtimeStartTime: toTime(payload.overtimeStartTime),
+              overtimeEndTime: toTime(payload.overtimeEndTime),
               overtimeHours: payload.overtimeHours,
               overtimeReason: payload.overtimeReason,
               leaveType: null,
@@ -237,15 +252,15 @@ export function registerRequestRoutes(app: OpenAPIHono) {
               overtimeHours: null,
               overtimeReason: null,
               leaveType: payload.leaveType,
-              leaveStartDate: payload.leaveStartDate,
-              leaveEndDate: payload.leaveEndDate,
+              leaveStartDate: toDate(payload.leaveStartDate).toISOString(),
+              leaveEndDate: toDate(payload.leaveEndDate).toISOString(),
               leaveDays: payload.leaveDays,
               leaveReason: payload.leaveReason,
             }
 
       const [created] = await db.insert(requests).values(record).returning()
 
-      if (payload.approvals?.length) {
+      if (payload.approvals && payload.approvals.length > 0) {
         await db.insert(approvals).values(
           payload.approvals.map((appr) => ({
             id: randomUUID(),

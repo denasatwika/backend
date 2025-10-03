@@ -74,6 +74,15 @@ const items: readonly EmployeeSeed[] = [
     isActive: true,
   },
   {
+    fullName: "Alex Mabar",
+    email: "alex.mabar@example.com",
+    phone: "+62-812-345-678",
+    employmentType: "FULL_TIME",
+    level: "EMPLOYEE",
+    departmentCode: "PROD",
+    isActive: true,
+  },
+  {
     fullName: "Fajar Operations Manager",
     email: "fajar.manager@example.com",
     phone: "+62-811-666-666",

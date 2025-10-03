@@ -1,5 +1,5 @@
 {
-  "id": "a349e112-66a6-4523-8f1b-eae5796693b7",
+  "id": "284e7e87-8952-4b09-a7c0-8f0d507e42fd",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -29,7 +29,8 @@
         },
         "approver_level": {
           "name": "approver_level",
-          "type": "text",
+          "type": "employee_level",
+          "typeSchema": "public",
           "primaryKey": false,
           "notNull": true
         },
@@ -41,7 +42,8 @@
         },
         "status": {
           "name": "status",
-          "type": "text",
+          "type": "request_status",
+          "typeSchema": "public",
           "primaryKey": false,
           "notNull": true,
           "default": "'PENDING'"
@@ -54,19 +56,83 @@
         },
         "decided_at": {
           "name": "decided_at",
-          "type": "timestamp",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
         },
         "created_at": {
           "name": "created_at",
-          "type": "timestamp",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false,
           "default": "now()"
         }
       },
-      "indexes": {},
+      "indexes": {
+        "ix_approvals_request": {
+          "name": "ix_approvals_request",
+          "columns": [
+            {
+              "expression": "request_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "ux_approvals_request_stage": {
+          "name": "ux_approvals_request_stage",
+          "columns": [
+            {
+              "expression": "request_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "stage",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "ux_approvals_request_approver_stage": {
+          "name": "ux_approvals_request_approver_stage",
+          "columns": [
+            {
+              "expression": "request_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "approver_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "stage",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {
         "approvals_request_id_requests_id_fk": {
           "name": "approvals_request_id_requests_id_fk",
@@ -78,7 +144,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         },
         "approvals_approver_id_employees_id_fk": {
@@ -91,7 +157,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "restrict",
           "onUpdate": "no action"
         }
       },
@@ -120,7 +186,7 @@
         },
         "nonce": {
           "name": "nonce",
-          "type": "varchar(100)",
+          "type": "varchar(160)",
           "primaryKey": false,
           "notNull": true
         },
@@ -132,26 +198,56 @@
         },
         "expires_at": {
           "name": "expires_at",
-          "type": "timestamp",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true
         },
-        "used": {
-          "name": "used",
-          "type": "boolean",
+        "used_at": {
+          "name": "used_at",
+          "type": "timestamp with time zone",
           "primaryKey": false,
-          "notNull": false,
-          "default": false
+          "notNull": false
         },
         "created_at": {
           "name": "created_at",
-          "type": "timestamp",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false,
           "default": "now()"
         }
       },
-      "indexes": {},
+      "indexes": {
+        "ix_auth_nonces_addr": {
+          "name": "ix_auth_nonces_addr",
+          "columns": [
+            {
+              "expression": "wallet_address",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "ix_auth_nonces_expiry": {
+          "name": "ix_auth_nonces_expiry",
+          "columns": [
+            {
+              "expression": "expires_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
@@ -244,13 +340,15 @@
         },
         "employment_type": {
           "name": "employment_type",
-          "type": "text",
+          "type": "employment_type",
+          "typeSchema": "public",
           "primaryKey": false,
           "notNull": true
         },
         "level": {
           "name": "level",
-          "type": "text",
+          "type": "employee_level",
+          "typeSchema": "public",
           "primaryKey": false,
           "notNull": true
         },
@@ -264,19 +362,19 @@
           "name": "is_active",
           "type": "boolean",
           "primaryKey": false,
-          "notNull": false,
+          "notNull": true,
           "default": true
         },
         "created_at": {
           "name": "created_at",
-          "type": "timestamp",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false,
           "default": "now()"
         },
         "updated_at": {
           "name": "updated_at",
-          "type": "timestamp",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false,
           "default": "now()"
@@ -294,7 +392,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "restrict",
           "onUpdate": "no action"
         }
       },
@@ -331,13 +429,15 @@
         },
         "type": {
           "name": "type",
-          "type": "text",
+          "type": "request_type",
+          "typeSchema": "public",
           "primaryKey": false,
           "notNull": true
         },
         "status": {
           "name": "status",
-          "type": "text",
+          "type": "request_status",
+          "typeSchema": "public",
           "primaryKey": false,
           "notNull": true,
           "default": "'PENDING'"
@@ -350,13 +450,13 @@
         },
         "overtime_start_time": {
           "name": "overtime_start_time",
-          "type": "varchar(5)",
+          "type": "time",
           "primaryKey": false,
           "notNull": false
         },
         "overtime_end_time": {
           "name": "overtime_end_time",
-          "type": "varchar(5)",
+          "type": "time",
           "primaryKey": false,
           "notNull": false
         },
@@ -374,7 +474,8 @@
         },
         "leave_type": {
           "name": "leave_type",
-          "type": "text",
+          "type": "leave_type",
+          "typeSchema": "public",
           "primaryKey": false,
           "notNull": false
         },
@@ -416,20 +517,51 @@
         },
         "created_at": {
           "name": "created_at",
-          "type": "timestamp",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false,
           "default": "now()"
         },
         "updated_at": {
           "name": "updated_at",
-          "type": "timestamp",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false,
           "default": "now()"
         }
       },
-      "indexes": {},
+      "indexes": {
+        "ix_requests_requester": {
+          "name": "ix_requests_requester",
+          "columns": [
+            {
+              "expression": "requester_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "ix_requests_type": {
+          "name": "ix_requests_type",
+          "columns": [
+            {
+              "expression": "type",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {
         "requests_requester_id_employees_id_fk": {
           "name": "requests_requester_id_employees_id_fk",
@@ -441,14 +573,23 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "restrict",
           "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "chk_overtime_time": {
+          "name": "chk_overtime_time",
+          "value": "(\"requests\".\"overtime_start_time\" IS NULL OR \"requests\".\"overtime_end_time\" IS NULL)\n        OR (\"requests\".\"overtime_end_time\" > \"requests\".\"overtime_start_time\")"
+        },
+        "chk_leave_dates": {
+          "name": "chk_leave_dates",
+          "value": "(\"requests\".\"leave_start_date\" IS NULL OR \"requests\".\"leave_end_date\" IS NULL)\n        OR (\"requests\".\"leave_end_date\" >= \"requests\".\"leave_start_date\")"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.user_sessions": {
@@ -488,13 +629,13 @@
         },
         "expires_at": {
           "name": "expires_at",
-          "type": "timestamp",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true
         },
         "last_activity": {
           "name": "last_activity",
-          "type": "timestamp",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false,
           "default": "now()"
@@ -515,18 +656,35 @@
           "name": "is_active",
           "type": "boolean",
           "primaryKey": false,
-          "notNull": false,
+          "notNull": true,
           "default": true
         },
         "created_at": {
           "name": "created_at",
-          "type": "timestamp",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false,
           "default": "now()"
         }
       },
-      "indexes": {},
+      "indexes": {
+        "ix_sessions_employee_active": {
+          "name": "ix_sessions_employee_active",
+          "columns": [
+            {
+              "expression": "employee_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"user_sessions\".\"is_active\" = true",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {
         "user_sessions_employee_id_employees_id_fk": {
           "name": "user_sessions_employee_id_employees_id_fk",
@@ -538,7 +696,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         }
       },
@@ -590,14 +748,14 @@
           "name": "is_primary",
           "type": "boolean",
           "primaryKey": false,
-          "notNull": false,
+          "notNull": true,
           "default": false
         },
         "is_verified": {
           "name": "is_verified",
           "type": "boolean",
           "primaryKey": false,
-          "notNull": false,
+          "notNull": true,
           "default": false
         },
         "nickname": {
@@ -614,26 +772,73 @@
         },
         "last_used_at": {
           "name": "last_used_at",
-          "type": "timestamp",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
         },
         "created_at": {
           "name": "created_at",
-          "type": "timestamp",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false,
           "default": "now()"
         },
         "updated_at": {
           "name": "updated_at",
-          "type": "timestamp",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false,
           "default": "now()"
         }
       },
-      "indexes": {},
+      "indexes": {
+        "ux_wallets_address_lower": {
+          "name": "ux_wallets_address_lower",
+          "columns": [
+            {
+              "expression": "lower(\"address\")",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "ux_wallets_primary_per_employee": {
+          "name": "ux_wallets_primary_per_employee",
+          "columns": [
+            {
+              "expression": "employee_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"wallets\".\"is_primary\" = true",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "ix_wallets_employee": {
+          "name": "ix_wallets_employee",
+          "columns": [
+            {
+              "expression": "employee_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {
         "wallets_employee_id_employees_id_fk": {
           "name": "wallets_employee_id_employees_id_fk",
@@ -645,26 +850,68 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "wallets_address_unique": {
-          "name": "wallets_address_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "address"
-          ]
-        }
-      },
+      "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
       "isRLSEnabled": false
     }
   },
-  "enums": {},
+  "enums": {
+    "public.employee_level": {
+      "name": "employee_level",
+      "schema": "public",
+      "values": [
+        "EMPLOYEE",
+        "SUPERVISOR",
+        "CHIEF",
+        "HR"
+      ]
+    },
+    "public.employment_type": {
+      "name": "employment_type",
+      "schema": "public",
+      "values": [
+        "FULL_TIME",
+        "PROBATION",
+        "INTERN"
+      ]
+    },
+    "public.leave_type": {
+      "name": "leave_type",
+      "schema": "public",
+      "values": [
+        "ANNUAL",
+        "SICK",
+        "UNPAID",
+        "EMERGENCY",
+        "MATERNITY",
+        "PATERNITY"
+      ]
+    },
+    "public.request_status": {
+      "name": "request_status",
+      "schema": "public",
+      "values": [
+        "PENDING",
+        "APPROVED",
+        "REJECTED",
+        "CANCELLED"
+      ]
+    },
+    "public.request_type": {
+      "name": "request_type",
+      "schema": "public",
+      "values": [
+        "OVERTIME",
+        "LEAVE"
+      ]
+    }
+  },
   "schemas": {},
   "sequences": {},
   "roles": {},

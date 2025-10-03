@@ -9,13 +9,16 @@
     "db:reset": "bun run ./script/reset-db.script.ts full"
   },
   "dependencies": {
+    "@hono/node-server": "^1.19.5",
     "@hono/zod-openapi": "^1.1.0",
     "@scalar/hono-api-reference": "^0.9.16",
     "dotenv": "^17.2.3",
     "drizzle-orm": "^0.44.5",
     "drizzle-seed": "^0.3.1",
-    "hono": "^4.9.4",
+    "hono": "^4.9.9",
+    "jose": "^6.1.0",
     "pg": "^8.16.3",
+    "viem": "^2.37.9",
     "zod": "^4.1.5"
   },
   "devDependencies": {

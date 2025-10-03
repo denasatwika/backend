@@ -1,5 +1,10 @@
 {
   "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "moduleDetection": "force",
+    "types": ["bun-types"],
     "strict": true,
     "jsx": "react-jsx",
     "jsxImportSource": "hono/jsx"

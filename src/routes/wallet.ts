@@ -11,187 +11,187 @@ import { employees, wallets } from '../db/schema'
 type WalletRow = InferSelectModel<typeof wallets>
 
 const WalletResponse = z.object({
-  id: z.string().uuid(),
-  employeeId: z.string().uuid(),
-  address: z.string(),
-  isPrimary: z.boolean(),
-  isVerified: z.boolean(),
-  nickname: z.string().nullable(),
-  walletType: z.string().nullable(),
-  lastUsedAt: z.string().datetime().nullable(),
-  createdAt: z.string().datetime().nullable(),
-  updatedAt: z.string().datetime().nullable(),
+    id: z.string().uuid(),
+    employeeId: z.string().uuid(),
+    address: z.string(),
+    isPrimary: z.boolean(),
+    isVerified: z.boolean(),
+    nickname: z.string().nullable(),
+    walletType: z.string().nullable(),
+    lastUsedAt: z.string().datetime().nullable(),
+    createdAt: z.string().datetime().nullable(),
+    updatedAt: z.string().datetime().nullable(),
 })
 
 const WalletCreate = z
-  .object({
-    employeeId: z.string().uuid(),
-    address: z.string().min(1),
-    isPrimary: z.boolean().optional(),
-    isVerified: z.boolean().optional(),
-    nickname: z.string().optional(),
-    walletType: z.string().optional(),
-  })
-  .openapi('WalletCreate')
+    .object({
+        employeeId: z.string().uuid(),
+        address: z.string().min(1),
+        isPrimary: z.boolean().optional(),
+        isVerified: z.boolean().optional(),
+        nickname: z.string().optional(),
+        walletType: z.string().optional(),
+    })
+    .openapi('WalletCreate')
 
 const WalletUpdate = WalletCreate.partial().omit({ employeeId: true, address: true })
 
 const mapWallet = (row: WalletRow) => ({
-  id: row.id,
-  employeeId: row.employeeId,
-  address: row.address,
-  isPrimary: row.isPrimary ?? false,
-  isVerified: row.isVerified ?? false,
-  nickname: row.nickname,
-  walletType: row.walletType,
-  lastUsedAt: row.lastUsedAt ? row.lastUsedAt.toISOString() : null,
-  createdAt: row.createdAt ? row.createdAt.toISOString() : null,
-  updatedAt: row.updatedAt ? row.updatedAt.toISOString() : null,
+    id: row.id,
+    employeeId: row.employeeId,
+    address: row.address,
+    isPrimary: row.isPrimary ?? false,
+    isVerified: row.isVerified ?? false,
+    nickname: row.nickname,
+    walletType: row.walletType,
+    lastUsedAt: row.lastUsedAt ? row.lastUsedAt.toISOString() : null,
+    createdAt: row.createdAt ? row.createdAt.toISOString() : null,
+    updatedAt: row.updatedAt ? row.updatedAt.toISOString() : null,
 })
 
 export function registerWalletRoutes(app: OpenAPIHono) {
-  app.openapi(
-    {
-      method: 'get',
-      path: '/wallets',
-      tags: ['Wallets'],
-      request: {
-        query: z.object({ employeeId: z.string().uuid().optional() }),
-      },
-      responses: {
-        200: {
-          description: 'Wallet list',
-          content: { 'application/json': { schema: WalletResponse.array() } },
+    app.openapi(
+        {
+            method: 'get',
+            path: '/wallets',
+            tags: ['Wallets'],
+            request: {
+                query: z.object({ employeeId: z.string().uuid().optional() }),
+            },
+            responses: {
+                200: {
+                    description: 'Wallet list',
+                    content: { 'application/json': { schema: WalletResponse.array() } },
+                },
+            },
         },
-      },
-    },
-    async (c) => {
-      const { employeeId } = c.req.valid('query')
-      const rows = employeeId
-        ? await db.select().from(wallets).where(eq(wallets.employeeId, employeeId))
-        : await db.select().from(wallets)
-      return c.json(rows.map(mapWallet))
-    },
-  )
-
-  app.openapi(
-    {
-      method: 'post',
-      path: '/wallets',
-      tags: ['Wallets'],
-      request: {
-        body: {
-          required: true,
-          content: { 'application/json': { schema: WalletCreate } },
+        async (c) => {
+            const { employeeId } = c.req.valid('query')
+            const rows = employeeId
+                ? await db.select().from(wallets).where(eq(wallets.employeeId, employeeId))
+                : await db.select().from(wallets)
+            return c.json(rows.map(mapWallet))
         },
-      },
-      responses: {
-        201: { description: 'Created', content: { 'application/json': { schema: WalletResponse } } },
-        404: { description: 'Employee not found' },
-        409: { description: 'Address already exists' },
-      },
-    },
-    async (c) => {
-      const payload = WalletCreate.parse(await c.req.json())
+    )
 
-      const [employee] = await db
-        .select({ id: employees.id })
-        .from(employees)
-        .where(eq(employees.id, payload.employeeId))
-      if (!employee) return c.json({ error: 'Employee not found' }, 404)
-
-      const [existing] = await db
-        .select({ id: wallets.id })
-        .from(wallets)
-        .where(eq(wallets.address, payload.address))
-      if (existing) return c.json({ error: 'Wallet address already exists' }, 409)
-
-      if (payload.isPrimary) {
-        await db
-          .update(wallets)
-          .set({ isPrimary: false })
-          .where(eq(wallets.employeeId, payload.employeeId))
-      }
-
-      const [created] = await db
-        .insert(wallets)
-        .values({
-          id: randomUUID(),
-          employeeId: payload.employeeId,
-          address: payload.address,
-          isPrimary: payload.isPrimary ?? false,
-          isVerified: payload.isVerified ?? false,
-          nickname: payload.nickname ?? null,
-          walletType: payload.walletType ?? null,
-          lastUsedAt: new Date(),
-        })
-        .returning()
-
-      return c.json(mapWallet(created), 201)
-    },
-  )
-
-  app.openapi(
-    {
-      method: 'patch',
-      path: '/wallets/{id}',
-      tags: ['Wallets'],
-      request: {
-        params: z.object({ id: z.string().uuid() }),
-        body: {
-          required: true,
-          content: { 'application/json': { schema: WalletUpdate } },
+    app.openapi(
+        {
+            method: 'post',
+            path: '/wallets',
+            tags: ['Wallets'],
+            request: {
+                body: {
+                    required: true,
+                    content: { 'application/json': { schema: WalletCreate } },
+                },
+            },
+            responses: {
+                201: { description: 'Created', content: { 'application/json': { schema: WalletResponse } } },
+                404: { description: 'Employee not found' },
+                409: { description: 'Address already exists' },
+            },
         },
-      },
-      responses: {
-        200: { description: 'Updated', content: { 'application/json': { schema: WalletResponse } } },
-        400: { description: 'No fields provided' },
-        404: { description: 'Not found' },
-      },
-    },
-    async (c) => {
-      const { id } = c.req.valid('param')
-      const payload = WalletUpdate.parse(await c.req.json())
+        async (c) => {
+            const payload = WalletCreate.parse(await c.req.json())
 
-      const entries = Object.entries(payload).filter(([, value]) => value !== undefined)
-      if (!entries.length) return c.json({ error: 'No fields provided' }, 400)
+            const [employee] = await db
+                .select({ id: employees.id })
+                .from(employees)
+                .where(eq(employees.id, payload.employeeId))
+            if (!employee) return c.json({ error: 'Employee not found' }, 404)
 
-      if (payload.isPrimary) {
-        const [current] = await db.select().from(wallets).where(eq(wallets.id, id))
-        if (!current) return c.json({ error: 'Wallet not found' }, 404)
-        await db
-          .update(wallets)
-          .set({ isPrimary: false })
-          .where(and(eq(wallets.employeeId, current.employeeId), ne(wallets.id, id)))
-      }
+            const [existing] = await db
+                .select({ id: wallets.id })
+                .from(wallets)
+                .where(eq(wallets.address, payload.address))
+            if (existing) return c.json({ error: 'Wallet address already exists' }, 409)
 
-      const [updated] = await db
-        .update(wallets)
-        .set(Object.fromEntries(entries))
-        .where(eq(wallets.id, id))
-        .returning()
+            if (payload.isPrimary) {
+                await db
+                    .update(wallets)
+                    .set({ isPrimary: false })
+                    .where(eq(wallets.employeeId, payload.employeeId))
+            }
 
-      if (!updated) return c.json({ error: 'Wallet not found' }, 404)
-      return c.json(mapWallet(updated))
-    },
-  )
+            const [created] = await db
+                .insert(wallets)
+                .values({
+                    id: randomUUID(),
+                    employeeId: payload.employeeId,
+                    address: payload.address,
+                    isPrimary: payload.isPrimary ?? false,
+                    isVerified: payload.isVerified ?? false,
+                    nickname: payload.nickname ?? null,
+                    walletType: payload.walletType ?? null,
+                    lastUsedAt: new Date(),
+                })
+                .returning()
 
-  app.openapi(
-    {
-      method: 'delete',
-      path: '/wallets/{id}',
-      tags: ['Wallets'],
-      request: { params: z.object({ id: z.string().uuid() }) },
-      responses: {
-        204: { description: 'Deleted' },
-        404: { description: 'Not found' },
-      },
-    },
-    async (c) => {
-      const { id } = c.req.valid('param')
-      const [deleted] = await db.delete(wallets).where(eq(wallets.id, id)).returning()
-      if (!deleted) return c.json({ error: 'Wallet not found' }, 404)
-      return c.body(null, 204)
-    },
-  )
+            return c.json(mapWallet(created), 201)
+        },
+    )
+
+    app.openapi(
+        {
+            method: 'patch',
+            path: '/wallets/{id}',
+            tags: ['Wallets'],
+            request: {
+                params: z.object({ id: z.string().uuid() }),
+                body: {
+                    required: true,
+                    content: { 'application/json': { schema: WalletUpdate } },
+                },
+            },
+            responses: {
+                200: { description: 'Updated', content: { 'application/json': { schema: WalletResponse } } },
+                400: { description: 'No fields provided' },
+                404: { description: 'Not found' },
+            },
+        },
+        async (c) => {
+            const { id } = c.req.valid('param')
+            const payload = WalletUpdate.parse(await c.req.json())
+
+            const entries = Object.entries(payload).filter(([, value]) => value !== undefined)
+            if (!entries.length) return c.json({ error: 'No fields provided' }, 400)
+
+            if (payload.isPrimary) {
+                const [current] = await db.select().from(wallets).where(eq(wallets.id, id))
+                if (!current) return c.json({ error: 'Wallet not found' }, 404)
+                await db
+                    .update(wallets)
+                    .set({ isPrimary: false })
+                    .where(and(eq(wallets.employeeId, current.employeeId), ne(wallets.id, id)))
+            }
+
+            const [updated] = await db
+                .update(wallets)
+                .set(Object.fromEntries(entries))
+                .where(eq(wallets.id, id))
+                .returning()
+
+            if (!updated) return c.json({ error: 'Wallet not found' }, 404)
+            return c.json(mapWallet(updated))
+        },
+    )
+
+    app.openapi(
+        {
+            method: 'delete',
+            path: '/wallets/{id}',
+            tags: ['Wallets'],
+            request: { params: z.object({ id: z.string().uuid() }) },
+            responses: {
+                204: { description: 'Deleted' },
+                404: { description: 'Not found' },
+            },
+        },
+        async (c) => {
+            const { id } = c.req.valid('param')
+            const [deleted] = await db.delete(wallets).where(eq(wallets.id, id)).returning()
+            if (!deleted) return c.json({ error: 'Wallet not found' }, 404)
+            return c.body(null, 204)
+        },
+    )
 }
