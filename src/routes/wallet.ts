@@ -194,4 +194,67 @@ export function registerWalletRoutes(app: OpenAPIHono) {
             return c.body(null, 204)
         },
     )
+
+    app.openapi(
+        {
+            method: 'get',
+            path: '/wallets/balance',
+            tags: ['Wallets'],
+            request: {
+                query: z.object({ address: z.string() }),
+            },
+            responses: {
+                200: {
+                    description: 'Wallet balance',
+                    content: {
+                        'application/json': z.object({
+                            address: z.string(),
+                            value: z.string(),        // raw bigint as decimal string
+                            decimals: z.literal(TOKEN_DECIMALS),
+                            symbol: z.literal(TOKEN_SYMBOL),
+                            formatted: z.string(),
+                        }),
+                    },
+                },
+                400: { description: 'Invalid address' },
+                502: { description: 'Upstream RPC error' },
+            },
+        },
+        async (c) => {
+            const { address } = c.req.valid('query')
+
+            // Basic validation per your requirement
+            if (!isAddress(address)) {
+                c.header('Cache-Control', 'no-store')
+                return c.json({ error: 'Alamat wallet tidak valid' }, 400)
+            }
+            if (!MANDALA_RPC) {
+                c.header('Cache-Control', 'no-store')
+                return c.json({ error: 'RPC endpoint not configured' }, 502)
+            }
+
+            const checksum = getAddress(address) // checksummed or lower → checksummed
+            try {
+                const wei = await mandalaClient.getBalance({ address: checksum })
+                const value = wei.toString()
+                const formatted = formatUnits(wei, TOKEN_DECIMALS)
+
+                c.header('Cache-Control', 'no-store')
+                return c.json(
+                    {
+                        address: checksum.toLowerCase(), // you said frontend accepts lower or checksummed; choose one
+                        value,
+                        decimals: TOKEN_DECIMALS,
+                        symbol: TOKEN_SYMBOL,
+                        formatted,
+                    },
+                    200,
+                )
+            } catch (err: any) {
+                console.error('[wallets/balance] RPC error:', err?.message || err)
+                c.header('Cache-Control', 'no-store')
+                return c.json({ error: String(err?.message || 'RPC error') }, 502)
+            }
+        },
+    )
 }

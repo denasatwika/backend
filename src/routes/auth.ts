@@ -1,5 +1,5 @@
+// src/routes/auth.ts
 import { randomUUID } from 'node:crypto'
-
 import { and, desc, eq, gt, isNull } from 'drizzle-orm'
 import { SignJWT, jwtVerify } from 'jose'
 import { OpenAPIHono } from '@hono/zod-openapi'
@@ -8,7 +8,7 @@ import { setCookie, getCookie, deleteCookie } from 'hono/cookie'
 import { verifyMessage } from 'viem'
 
 import { db } from '../db/db'
-import { authNonces, wallets, employees } from '../db/schema'
+import { authNonces, wallets, employees, departments } from '../db/schema' // <- add departments
 
 const COOKIE_NAME = 'access_token'
 const JWT_SECRET = new TextEncoder().encode(Bun.env.JWT_SECRET ?? 'dev-secret')
@@ -24,21 +24,24 @@ const NonceResponseSchema = z.object({
     expiresAt: z.string().datetime(),
 })
 
-const LoginBodySchema = z
-    .object({
-        address: AddressSchema,
-        signature: SignatureSchema,
-    })
-    .openapi('AuthLogin')
+const LoginBodySchema = z.object({
+    address: AddressSchema,
+    signature: SignatureSchema,
+}).openapi('AuthLogin')
 
 const LoginResponseSchema = z.object({ ok: z.literal(true) })
+
+// Expanded session payload: add name & department (string), keep backward-compat optional/null
 const SessionResponseSchema = z.object({
-  user: z.object({
-    id: z.string(),
-    address: z.string(),
-    role: z.enum(['requester', 'approver']),
-  }),
-});
+    user: z.object({
+        id: z.string(),                                  // employee id
+        address: z.string(),
+        role: z.enum(['requester', 'approver']),
+        name: z.string().nullable().optional(),
+        department: z.string().nullable().optional(),
+        // If you later want code, add: departmentCode: z.string().nullable().optional(),
+    }),
+})
 const LogoutResponseSchema = z.object({ ok: z.literal(true) })
 const ErrorResponseSchema = z.object({ error: z.string() })
 
@@ -50,20 +53,16 @@ type LogoutResponse = z.infer<typeof LogoutResponseSchema>
 type ErrorResponse = z.infer<typeof ErrorResponseSchema>
 
 async function signJwt(payload: Record<string, unknown>, expiresIn = '1d') {
-    return new SignJWT(payload)
-        .setProtectedHeader({ alg: 'HS256' })
-        .setExpirationTime(expiresIn)
-        .sign(JWT_SECRET)
+    return new SignJWT(payload).setProtectedHeader({ alg: 'HS256' }).setExpirationTime(expiresIn).sign(JWT_SECRET)
 }
-
 async function verifyJwt<T>(token: string) {
     const { payload } = await jwtVerify(token, JWT_SECRET)
     return payload as T
 }
-
 const normaliseAddress = (value: string) => value.trim().toLowerCase()
 
 export function registerAuthRoutes(app: OpenAPIHono) {
+    // --- GET /auth/nonce (unchanged logic; keep primary+verified requirement) ---
     app.openapi(
         {
             method: 'get',
@@ -99,20 +98,19 @@ export function registerAuthRoutes(app: OpenAPIHono) {
         },
     )
 
+    // --- POST /auth/login (harden: sub = employeeId only) ---
     app.openapi(
         {
             method: 'post',
             path: '/auth/login',
             tags: ['Auth'],
-            request: {
-                body: { required: true, content: { 'application/json': { schema: LoginBodySchema } } },
-            },
+            request: { body: { required: true, content: { 'application/json': { schema: LoginBodySchema } } } },
             responses: {
                 200: { description: 'Login successful', content: { 'application/json': { schema: LoginResponseSchema } } },
                 400: { description: 'Invalid payload', content: { 'application/json': { schema: ErrorResponseSchema } } },
                 401: { description: 'Nonce missing or signature invalid', content: { 'application/json': { schema: ErrorResponseSchema } } },
                 403: { description: 'Wallet not active', content: { 'application/json': { schema: ErrorResponseSchema } } },
-                404: { description: 'Wallet not Registered', content: { 'application/json': {schema: ErrorResponseSchema}}}
+                404: { description: 'Wallet not Registered', content: { 'application/json': { schema: ErrorResponseSchema } } },
             },
         },
         async (c) => {
@@ -144,12 +142,25 @@ export function registerAuthRoutes(app: OpenAPIHono) {
 
             await db.update(authNonces).set({ usedAt: new Date() }).where(eq(authNonces.id, nonce.id))
 
+            // Wallet must be verified + primary + linked to an ACTIVE employee
             const wallet = await db.query.wallets.findFirst({ where: eq(wallets.address, address) })
-            if (!wallet || !wallet.isVerified) {
+            if (!wallet || !wallet.isVerified || !wallet.isPrimary) {
                 return c.json<ErrorResponse, 403>({ error: 'Wallet not active' }, 403)
             }
+            if (!wallet.employeeId) {
+                return c.json<ErrorResponse, 403>({ error: 'Wallet not linked to an employee' }, 403)
+            }
 
-            const token = await signJwt({ sub: wallet.employeeId ?? wallet.id, address })
+            const emp = await db.query.employees.findFirst({
+                where: eq(employees.id, wallet.employeeId),
+                columns: { id: true, isActive: true },
+            })
+            if (!emp || !emp.isActive) {
+                return c.json<ErrorResponse, 403>({ error: 'Employee inactive' }, 403)
+            }
+
+            // Force sub to employee id ONLY
+            const token = await signJwt({ sub: emp.id, address })
 
             setCookie(c, COOKIE_NAME, token, {
                 httpOnly: true,
@@ -163,6 +174,7 @@ export function registerAuthRoutes(app: OpenAPIHono) {
         },
     )
 
+    // --- GET /auth/me (join employees -> departments; return name + department) ---
     app.openapi(
         {
             method: 'get',
@@ -175,31 +187,46 @@ export function registerAuthRoutes(app: OpenAPIHono) {
         },
         async (c) => {
             const token = getCookie(c, COOKIE_NAME)
-            if (!token) {
-                return c.json<ErrorResponse, 401>({ error: 'No session' }, 401)
-            }
+            if (!token) return c.json<ErrorResponse, 401>({ error: 'No session' }, 401)
 
             try {
-                const payload = await verifyJwt<{ sub: string; address: string }>(token);
+                const payload = await verifyJwt<{ sub: string; address: string }>(token)
 
-                // fetch employee row by payload.sub
-                const emp = await db.query.employees.findFirst({
-                    where: eq(employees.id, payload.sub),
-                    columns: { id: true, level: true },
-                });
-                if (!emp) return c.json<ErrorResponse, 401>({ error: 'Invalid session' }, 401);
+                const row = await db
+                    .select({
+                        id: employees.id,
+                        level: employees.level,
+                        fullName: employees.fullName,
+                        departmentName: departments.name,
+                        departmentCode: departments.code,
+                    })
+                    .from(employees)
+                    .leftJoin(departments, eq(departments.id, employees.departmentId))
+                    .where(eq(employees.id, payload.sub))
+                    .limit(1)
+                    .then((rows) => rows[0])
 
-                const role = (emp.level === 'EMPLOYEE') ? 'requester' : 'approver' as const;
+                if (!row) return c.json<ErrorResponse, 401>({ error: 'Invalid session' }, 401)
+
+                const role = row.level === 'EMPLOYEE' ? 'requester' : 'approver' as const
 
                 return c.json<SessionResponse, 200>({
-                    user: { id: emp.id, address: payload.address, role },
-                }, 200);
+                    user: {
+                        id: row.id,
+                        address: payload.address,
+                        role,
+                        name: row.fullName ?? null,
+                        department: row.departmentName ?? null, // frontend’s existing field
+                        // If you decide to expose code too, you can add departmentCode here (and in zod)
+                    },
+                }, 200)
             } catch {
-                return c.json<ErrorResponse, 401>({ error: 'Invalid session' }, 401);
+                return c.json<ErrorResponse, 401>({ error: 'Invalid session' }, 401)
             }
         },
     )
 
+    // --- POST /auth/logout (unchanged) ---
     app.openapi(
         {
             method: 'post',
