@@ -4,6 +4,7 @@ import { and, eq, ne } from 'drizzle-orm'
 import type { InferSelectModel } from 'drizzle-orm'
 import { OpenAPIHono } from '@hono/zod-openapi'
 import { z } from '@hono/zod-openapi'
+import { createPublicClient, formatUnits, getAddress, http, isAddress } from 'viem'
 
 import { db } from '../db/db'
 import { employees, wallets } from '../db/schema'
@@ -36,6 +37,16 @@ const WalletCreate = z
 
 const WalletUpdate = WalletCreate.partial().omit({ employeeId: true, address: true })
 
+const TOKEN_DECIMALS = 18
+const TOKEN_SYMBOL = 'KPGT'
+const MANDALA_RPC = 'https://rpc1.paseo.mandalachain.io'
+
+const mandalaClient = MANDALA_RPC
+    ? createPublicClient({
+          transport: http(MANDALA_RPC),
+      })
+    : null
+
 const mapWallet = (row: WalletRow) => ({
     id: row.id,
     employeeId: row.employeeId,
@@ -48,6 +59,16 @@ const mapWallet = (row: WalletRow) => ({
     createdAt: row.createdAt ? row.createdAt.toISOString() : null,
     updatedAt: row.updatedAt ? row.updatedAt.toISOString() : null,
 })
+
+const WalletBalanceQuery = z.object({ address: z.string().min(1) })
+const WalletBalanceResponse = z.object({
+    address: z.string(),
+    value: z.string(),
+    decimals: z.literal(TOKEN_DECIMALS),
+    symbol: z.literal(TOKEN_SYMBOL),
+    formatted: z.string(),
+})
+const ErrorResponse = z.object({ error: z.string() })
 
 export function registerWalletRoutes(app: OpenAPIHono) {
     app.openapi(
@@ -198,51 +219,50 @@ export function registerWalletRoutes(app: OpenAPIHono) {
     app.openapi(
         {
             method: 'get',
-            path: '/wallets/balance',
+            path: '/wallet/balance',
             tags: ['Wallets'],
             request: {
-                query: z.object({ address: z.string() }),
+                query: WalletBalanceQuery,
             },
             responses: {
                 200: {
                     description: 'Wallet balance',
                     content: {
-                        'application/json': z.object({
-                            address: z.string(),
-                            value: z.string(),        // raw bigint as decimal string
-                            decimals: z.literal(TOKEN_DECIMALS),
-                            symbol: z.literal(TOKEN_SYMBOL),
-                            formatted: z.string(),
-                        }),
+                        'application/json': { schema: WalletBalanceResponse },
                     },
                 },
-                400: { description: 'Invalid address' },
-                502: { description: 'Upstream RPC error' },
+                400: {
+                    description: 'Invalid address',
+                    content: { 'application/json': { schema: ErrorResponse } },
+                },
+                502: {
+                    description: 'Upstream RPC error',
+                    content: { 'application/json': { schema: ErrorResponse } },
+                },
             },
         },
         async (c) => {
+            c.header('Cache-Control', 'no-store')
             const { address } = c.req.valid('query')
+            const normalized = address.trim()
 
             // Basic validation per your requirement
-            if (!isAddress(address)) {
-                c.header('Cache-Control', 'no-store')
+            if (!isAddress(normalized)) {
                 return c.json({ error: 'Alamat wallet tidak valid' }, 400)
             }
-            if (!MANDALA_RPC) {
-                c.header('Cache-Control', 'no-store')
-                return c.json({ error: 'RPC endpoint not configured' }, 502)
+            if (!mandalaClient) {
+                return c.json({ error: 'Mandala RPC endpoint not configured' }, 502)
             }
 
-            const checksum = getAddress(address) // checksummed or lower → checksummed
+            const checksum = getAddress(normalized) // ensures checksum casing
             try {
                 const wei = await mandalaClient.getBalance({ address: checksum })
                 const value = wei.toString()
                 const formatted = formatUnits(wei, TOKEN_DECIMALS)
 
-                c.header('Cache-Control', 'no-store')
                 return c.json(
                     {
-                        address: checksum.toLowerCase(), // you said frontend accepts lower or checksummed; choose one
+                        address: checksum.toLowerCase(),
                         value,
                         decimals: TOKEN_DECIMALS,
                         symbol: TOKEN_SYMBOL,
@@ -250,10 +270,10 @@ export function registerWalletRoutes(app: OpenAPIHono) {
                     },
                     200,
                 )
-            } catch (err: any) {
-                console.error('[wallets/balance] RPC error:', err?.message || err)
-                c.header('Cache-Control', 'no-store')
-                return c.json({ error: String(err?.message || 'RPC error') }, 502)
+            } catch (err) {
+                const message = err instanceof Error ? err.message : String(err)
+                console.error('[wallet/balance] RPC error:', err)
+                return c.json({ error: message }, 502)
             }
         },
     )
