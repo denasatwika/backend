@@ -2,7 +2,7 @@
 import { eq } from "drizzle-orm"
 
 import { db } from "../../src/db/db"
-import { requests, approvals, employees } from "../../src/db/schema"
+import { requests, approvals, employees, overtimeRequests, leaveRequests } from "../../src/db/schema"
 import { ensureBy, findOneBy, whereEq } from "./utils"
 
 async function getEmployeeIdByEmail(email: string) {
@@ -13,31 +13,35 @@ async function getEmployeeIdByEmail(email: string) {
   return row.id
 }
 
-type RequestSeed = {
+type BaseRequestSeed = {
   id: string
   code: string
   requesterEmail: string
-  type: 'OVERTIME' | 'LEAVE'
   status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED'
-  overtimeDate?: string
-  overtimeStartTime?: string
-  overtimeEndTime?: string
-  overtimeHours?: number
-  overtimeReason?: string
-  leaveType?: 'ANNUAL' | 'SICK' | 'UNPAID' | 'EMERGENCY' | 'MATERNITY' | 'PATERNITY'
-  leaveStartDate?: string
-  leaveEndDate?: string
-  leaveDays?: number
-  leaveReason?: string
   notes?: string
 }
 
-const requestSeeds: readonly RequestSeed[] = [
+type OvertimeRequestSeed = BaseRequestSeed & {
+  overtimeDate: string
+  overtimeStartTime: string
+  overtimeEndTime: string
+  overtimeHours: number
+  overtimeReason: string
+}
+
+type LeaveRequestSeed = BaseRequestSeed & {
+  leaveType: 'ANNUAL' | 'SICK' | 'UNPAID' | 'EMERGENCY' | 'MATERNITY' | 'PATERNITY'
+  leaveStartDate: string
+  leaveEndDate: string
+  leaveDays: number
+  leaveReason: string
+}
+
+const overtimeRequestSeeds: readonly OvertimeRequestSeed[] = [
   {
     id: '11111111-1111-4111-8111-111111111111',
     code: 'REQ-OT-001',
     requesterEmail: 'alice.production@example.com',
-    type: 'OVERTIME',
     status: 'APPROVED',
     overtimeDate: '2024-06-01',
     overtimeStartTime: '18:00',
@@ -46,11 +50,13 @@ const requestSeeds: readonly RequestSeed[] = [
     overtimeReason: 'Finish urgent production batch',
     notes: 'Approved by supervisor.',
   },
+] as const
+
+const leaveRequestSeeds: readonly LeaveRequestSeed[] = [
   {
     id: '22222222-2222-4222-8222-222222222222',
     code: 'REQ-LV-001',
     requesterEmail: 'cara.business@example.com',
-    type: 'LEAVE',
     status: 'PENDING',
     leaveType: 'ANNUAL',
     leaveStartDate: '2024-07-15',
@@ -97,32 +103,58 @@ const approvalSeeds: readonly ApprovalSeed[] = [
 export async function seedRequestsAndApprovals() {
   const requestIdByCode = new Map<string, string>()
 
-  for (const row of requestSeeds) {
+  for (const row of overtimeRequestSeeds) {
     const requesterId = await getEmployeeIdByEmail(row.requesterEmail)
 
     await ensureBy(db, requests, whereEq(requests.id, row.id), {
       id: row.id,
       requesterId,
-      type: row.type,
+      type: 'OVERTIME',
       status: row.status,
-      overtimeDate: row.overtimeDate ? new Date(row.overtimeDate) : null,
-      overtimeStartTime: row.overtimeStartTime ?? null,
-      overtimeEndTime: row.overtimeEndTime ?? null,
-      overtimeHours: row.overtimeHours ?? null,
-      overtimeReason: row.overtimeReason ?? null,
-      leaveType: row.leaveType ?? null,
-      leaveStartDate: row.leaveStartDate ? new Date(row.leaveStartDate) : null,
-      leaveEndDate: row.leaveEndDate ? new Date(row.leaveEndDate) : null,
-      leaveDays: row.leaveDays ?? null,
-      leaveReason: row.leaveReason ?? null,
       notes: row.notes ?? null,
       attachmentUrl: null,
       createdAt: new Date(),
       updatedAt: new Date(),
     })
 
+    await ensureBy(db, overtimeRequests, whereEq(overtimeRequests.requestId, row.id), {
+      requestId: row.id,
+      overtimeDate: row.overtimeDate,
+      overtimeStartTime: `${row.overtimeStartTime}:00`,
+      overtimeEndTime: `${row.overtimeEndTime}:00`,
+      overtimeHours: row.overtimeHours,
+      overtimeReason: row.overtimeReason,
+    })
+
     requestIdByCode.set(row.code, row.id)
-    console.log(`📝 requests: ensured ${row.code}`)
+    console.log(`📝 overtime_requests: ensured ${row.code}`)
+  }
+
+  for (const row of leaveRequestSeeds) {
+    const requesterId = await getEmployeeIdByEmail(row.requesterEmail)
+
+    await ensureBy(db, requests, whereEq(requests.id, row.id), {
+      id: row.id,
+      requesterId,
+      type: 'LEAVE',
+      status: row.status,
+      notes: row.notes ?? null,
+      attachmentUrl: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    })
+
+    await ensureBy(db, leaveRequests, whereEq(leaveRequests.requestId, row.id), {
+      requestId: row.id,
+      leaveType: row.leaveType,
+      leaveStartDate: row.leaveStartDate,
+      leaveEndDate: row.leaveEndDate,
+      leaveDays: row.leaveDays,
+      leaveReason: row.leaveReason,
+    })
+
+    requestIdByCode.set(row.code, row.id)
+    console.log(`📝 leave_requests: ensured ${row.code}`)
   }
 
   for (const row of approvalSeeds) {

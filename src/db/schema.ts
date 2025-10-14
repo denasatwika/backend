@@ -134,22 +134,6 @@ export const requests = pgTable('requests', {
         .notNull(),
     type: requestTypeEnum('type').notNull(),
     status: requestStatusEnum('status').notNull().default('PENDING'),
-
-    // OVERTIME
-    overtimeDate: date('overtime_date'),
-    overtimeStartTime: time('overtime_start_time'), // HH:MM:ss
-    overtimeEndTime: time('overtime_end_time'),
-    overtimeHours: integer('overtime_hours'),
-    overtimeReason: text('overtime_reason'),
-
-    // LEAVE
-    leaveType: leaveTypeEnum('leave_type'),
-    leaveStartDate: date('leave_start_date'),
-    leaveEndDate: date('leave_end_date'),
-    leaveDays: integer('leave_days'),
-    leaveReason: text('leave_reason'),
-
-    // Common
     notes: text('notes'),
     attachmentUrl: varchar('attachment_url', { length: 500 }),
 
@@ -160,16 +144,38 @@ export const requests = pgTable('requests', {
     index('ix_requests_type').on(t.type),
 
     // if both times present then end > start
-    check('chk_overtime_time',
-        sql`(${t.overtimeStartTime} IS NULL OR ${t.overtimeEndTime} IS NULL)
-        OR (${t.overtimeEndTime} > ${t.overtimeStartTime})`
-    ),
+])
 
-    // if both dates present then end >= start
-    check('chk_leave_dates',
-        sql`(${t.leaveStartDate} IS NULL OR ${t.leaveEndDate} IS NULL)
-        OR (${t.leaveEndDate} >= ${t.leaveStartDate})`
+export const overtimeRequests = pgTable('overtime_requests', {
+    requestId: uuid('request_id')
+        .primaryKey()
+        .references(() => requests.id, { onDelete: 'cascade' }),
+    overtimeDate: date('overtime_date').notNull(),
+    overtimeStartTime: time('overtime_start_time').notNull(), // HH:MM:ss
+    overtimeEndTime: time('overtime_end_time').notNull(),
+    overtimeHours: integer('overtime_hours').notNull(),
+    overtimeReason: text('overtime_reason').notNull(),
+}, (t) => [
+    check('chk_overtime_time',
+        sql`${t.overtimeEndTime} > ${t.overtimeStartTime}`
     ),
+    index('ix_overtime_requests_date').on(t.overtimeDate),
+])
+
+export const leaveRequests = pgTable('leave_requests', {
+    requestId: uuid('request_id')
+        .primaryKey()
+        .references(() => requests.id, { onDelete: 'cascade' }),
+    leaveType: leaveTypeEnum('leave_type').notNull(),
+    leaveStartDate: date('leave_start_date').notNull(),
+    leaveEndDate: date('leave_end_date').notNull(),
+    leaveDays: integer('leave_days').notNull(),
+    leaveReason: text('leave_reason').notNull(),
+}, (t) => [
+    check('chk_leave_dates',
+        sql`${t.leaveEndDate} >= ${t.leaveStartDate}`
+    ),
+    index('ix_leave_requests_type').on(t.leaveType),
 ])
 
 /* ================================

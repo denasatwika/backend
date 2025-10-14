@@ -43,8 +43,8 @@ const MANDALA_RPC = 'https://rpc1.paseo.mandalachain.io'
 
 const mandalaClient = MANDALA_RPC
     ? createPublicClient({
-          transport: http(MANDALA_RPC),
-      })
+        transport: http(MANDALA_RPC),
+    })
     : null
 
 const mapWallet = (row: WalletRow) => ({
@@ -216,6 +216,9 @@ export function registerWalletRoutes(app: OpenAPIHono) {
         },
     )
 
+    const balanceCache = new Map<string, { data: any; timestamp: number }>();
+    const CACHE_TTL = 10000; // 10 seconds - adjust as needed
+
     app.openapi(
         {
             method: 'get',
@@ -242,34 +245,62 @@ export function registerWalletRoutes(app: OpenAPIHono) {
             },
         },
         async (c) => {
-            c.header('Cache-Control', 'no-store')
+            // Add cache headers for browser/CDN caching
+            c.header('Cache-Control', 'public, max-age=5, stale-while-revalidate=30')
+
             const { address } = c.req.valid('query')
             const normalized = address.trim()
 
-            // Basic validation per your requirement
-            if (!isAddress(normalized)) {
+            // Validate and get checksum address in one step
+            let checksum: string;
+            try {
+                checksum = getAddress(normalized);
+            } catch {
                 return c.json({ error: 'Alamat wallet tidak valid' }, 400)
             }
+
             if (!mandalaClient) {
                 return c.json({ error: 'Mandala RPC endpoint not configured' }, 502)
             }
 
-            const checksum = getAddress(normalized) // ensures checksum casing
+            // Check cache first
+            const cacheKey = `balance:${checksum.toLowerCase()}`;
+            const cached = balanceCache.get(cacheKey);
+
+            if (cached && Date.now() - cached.timestamp < CACHE_TTL) {
+                return c.json(cached.data, 200);
+            }
+
             try {
-                const wei = await mandalaClient.getBalance({ address: checksum })
+                const wei = await mandalaClient.getBalance({ address: checksum as `0x${string}` })
                 const value = wei.toString()
                 const formatted = formatUnits(wei, TOKEN_DECIMALS)
 
-                return c.json(
-                    {
-                        address: checksum.toLowerCase(),
-                        value,
-                        decimals: TOKEN_DECIMALS,
-                        symbol: TOKEN_SYMBOL,
-                        formatted,
-                    },
-                    200,
-                )
+                const responseData = {
+                    address: checksum.toLowerCase(),
+                    value,
+                    decimals: TOKEN_DECIMALS,
+                    symbol: TOKEN_SYMBOL,
+                    formatted,
+                };
+
+                // Store in cache
+                balanceCache.set(cacheKey, {
+                    data: responseData,
+                    timestamp: Date.now()
+                });
+
+                // Optional: Clean up old cache entries periodically
+                if (balanceCache.size > 1000) {
+                    const now = Date.now();
+                    for (const [key, entry] of balanceCache.entries()) {
+                        if (now - entry.timestamp > CACHE_TTL) {
+                            balanceCache.delete(key);
+                        }
+                    }
+                }
+
+                return c.json(responseData, 200)
             } catch (err) {
                 const message = err instanceof Error ? err.message : String(err)
                 console.error('[wallet/balance] RPC error:', err)

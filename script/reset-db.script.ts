@@ -10,6 +10,8 @@ const mode: ResetMode = arg === 'full' ? 'full' : 'soft'
 const tablesSoft = [
   'approvals',
   'requests',
+  'overtime_requests',
+  'leave_requests',
   'user_sessions',
   'auth_nonces',
   'wallets',
