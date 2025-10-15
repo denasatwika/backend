@@ -26,7 +26,7 @@ export async function seedWallets() {
     },
     {
       employeeEmail: "bob.supervisor@example.com",
-      address: "0x2222222222222222222222222222222222222222",
+      address: "0xc2BEc38c938F8CA3C7033C746f4AA2D822354B13",
       isPrimary: true,
       isVerified: true,
       nickname: "Bob Supervisor",

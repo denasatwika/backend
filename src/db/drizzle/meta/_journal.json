@@ -15,6 +15,13 @@
       "when": 1760427123513,
       "tag": "0001_wet_valkyrie",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1760512616799,
+      "tag": "0002_careless_azazel",
+      "breakpoints": true
     }
   ]
 }

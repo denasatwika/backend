@@ -88,7 +88,7 @@ const OvertimeCreate = z.object({
   overtimeHours: z.number().int().positive(),
   overtimeReason: z.string().max(2000),
   notes: z.string().max(2000).optional(),
-  attachmentUrl: z.string().url().optional(),
+  attachmentUrl: z.string().url(),
   approvals: ApprovalsSeed,
 })
 
@@ -101,7 +101,7 @@ const LeaveCreate = z.object({
   leaveDays: z.number().int().positive(),
   leaveReason: z.string().max(2000),
   notes: z.string().max(2000).optional(),
-  attachmentUrl: z.string().url().optional(),
+  attachmentUrl: z.string().url(),
   approvals: ApprovalsSeed,
 })
 
@@ -201,6 +201,7 @@ const mapApproval = (row: ApprovalRow) => ({
 })
 
 export function registerRequestRoutes(app: OpenAPIHono) {
+  // Lists all requests with optional type/status filters for dashboards.
   app.openapi(
     {
       method: 'get',
@@ -232,6 +233,7 @@ export function registerRequestRoutes(app: OpenAPIHono) {
     },
   )
 
+  // Creates a new overtime or leave request and seeds optional approval chain.
   app.openapi(
     {
       method: 'post',
@@ -263,7 +265,7 @@ export function registerRequestRoutes(app: OpenAPIHono) {
             type: payload.type,
             status: 'PENDING',
             notes: payload.notes ?? null,
-            attachmentUrl: payload.attachmentUrl ?? null,
+            attachmentUrl: payload.attachmentUrl,
           })
           .returning()
 
@@ -312,6 +314,7 @@ export function registerRequestRoutes(app: OpenAPIHono) {
     },
   )
 
+  // Loads a single request with its specialized payload fields.
   app.openapi(
     {
       method: 'get',
@@ -331,6 +334,7 @@ export function registerRequestRoutes(app: OpenAPIHono) {
     },
   )
 
+  // Updates high-level request metadata such as status or notes.
   app.openapi(
     {
       method: 'patch',
@@ -368,6 +372,7 @@ export function registerRequestRoutes(app: OpenAPIHono) {
     },
   )
 
+  // Shows the approval timeline for a given request.
   app.openapi(
     {
       method: 'get',
@@ -397,6 +402,7 @@ export function registerRequestRoutes(app: OpenAPIHono) {
     },
   )
 
+  // Appends an approval stage entry to a request.
   app.openapi(
     {
       method: 'post',

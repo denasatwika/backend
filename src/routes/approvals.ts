@@ -63,6 +63,7 @@ const syncRequestStatus = async (requestId: string) => {
 }
 
 export function registerApprovalRoutes(app: OpenAPIHono) {
+  // Lists approvals for dashboards or approver inbox filters.
   app.openapi(
     {
       method: 'get',
@@ -95,6 +96,7 @@ export function registerApprovalRoutes(app: OpenAPIHono) {
     },
   )
 
+  // Records an approver decision and syncs the parent request status.
   app.openapi(
     {
       method: 'patch',

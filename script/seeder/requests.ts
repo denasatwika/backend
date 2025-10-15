@@ -30,7 +30,7 @@ type OvertimeRequestSeed = BaseRequestSeed & {
 }
 
 type LeaveRequestSeed = BaseRequestSeed & {
-  leaveType: 'ANNUAL' | 'SICK' | 'UNPAID' | 'EMERGENCY' | 'MATERNITY' | 'PATERNITY'
+  leaveType: 'Cuti' | 'Sakit' | 'Izin'
   leaveStartDate: string
   leaveEndDate: string
   leaveDays: number
@@ -58,7 +58,7 @@ const leaveRequestSeeds: readonly LeaveRequestSeed[] = [
     code: 'REQ-LV-001',
     requesterEmail: 'cara.business@example.com',
     status: 'PENDING',
-    leaveType: 'ANNUAL',
+    leaveType: 'Cuti',
     leaveStartDate: '2024-07-15',
     leaveEndDate: '2024-07-19',
     leaveDays: 5,

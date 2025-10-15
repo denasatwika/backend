@@ -44,7 +44,7 @@ const OvertimeCreate = z
     overtimeHours: z.number().int().positive(),
     overtimeReason: z.string().max(2000),
     notes: z.string().max(2000).optional(),
-    attachmentUrl: z.url().optional(),
+    attachmentUrl: z.string().url(),
     approvals: ApprovalsSeed,
   })
   .openapi('OvertimeRequestCreate')
@@ -121,6 +121,7 @@ const mapOvertimeRequest = (row: JoinedOvertimeRow) => ({
 })
 
 export function registerOvertimeRequestRoutes(app: OpenAPIHono) {
+  // Lists overtime submissions, optionally filtered by status for managers.
   app.openapi(
     {
       method: 'get',
@@ -150,6 +151,7 @@ export function registerOvertimeRequestRoutes(app: OpenAPIHono) {
     },
   )
 
+  // Creates a fresh overtime request and seeds any staged approvals.
   app.openapi(
     {
       method: 'post',
@@ -181,7 +183,7 @@ export function registerOvertimeRequestRoutes(app: OpenAPIHono) {
             type: 'OVERTIME',
             status: 'PENDING',
             notes: payload.notes ?? null,
-            attachmentUrl: payload.attachmentUrl ?? null,
+            attachmentUrl: payload.attachmentUrl,
           })
           .returning()
 
@@ -219,6 +221,7 @@ export function registerOvertimeRequestRoutes(app: OpenAPIHono) {
     },
   )
 
+  // Retrieves the full detail for one overtime request.
   app.openapi(
     {
       method: 'get',

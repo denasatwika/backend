@@ -45,7 +45,7 @@ const LeaveCreate = z
     leaveDays: z.number().int().positive(),
     leaveReason: z.string().max(2000),
     notes: z.string().max(2000).optional(),
-    attachmentUrl: z.url().optional(),
+    attachmentUrl: z.string().url(),
     approvals: ApprovalsSeed,
   })
   .openapi('LeaveRequestCreate')
@@ -121,6 +121,7 @@ const mapLeaveRequest = (row: JoinedLeaveRow) => ({
 })
 
 export function registerLeaveRequestRoutes(app: OpenAPIHono) {
+  // Lists leave requests with filters for type, status, or requester.
   app.openapi(
     {
       method: 'get',
@@ -156,6 +157,7 @@ export function registerLeaveRequestRoutes(app: OpenAPIHono) {
     },
   )
 
+  // Creates a leave request and optional approval flow.
   app.openapi(
     {
       method: 'post',
@@ -187,7 +189,7 @@ export function registerLeaveRequestRoutes(app: OpenAPIHono) {
             type: 'LEAVE',
             status: 'PENDING',
             notes: payload.notes ?? null,
-            attachmentUrl: payload.attachmentUrl ?? null,
+            attachmentUrl: payload.attachmentUrl,
           })
           .returning()
 
@@ -225,6 +227,7 @@ export function registerLeaveRequestRoutes(app: OpenAPIHono) {
     },
   )
 
+  // Fetches a specific leave request by its identifier.
   app.openapi(
     {
       method: 'get',
@@ -244,6 +247,7 @@ export function registerLeaveRequestRoutes(app: OpenAPIHono) {
     },
   )
 
+  // Convenience lookup to get the latest leave request for a requester.
   app.openapi(
     {
       method: 'get',
