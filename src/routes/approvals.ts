@@ -1,0 +1,135 @@
+import { OpenAPIHono } from '@hono/zod-openapi'
+import { z } from '@hono/zod-openapi'
+import { and, eq, type SQL } from 'drizzle-orm'
+
+import { db } from '../db/db'
+import { approvals, requestStatusEnum, requests } from '../db/schema'
+
+const RequestStatus = z.enum(requestStatusEnum.enumValues)
+
+const ApprovalResponse = z.object({
+  id: z.string().uuid(),
+  requestId: z.string().uuid(),
+  approverId: z.string().uuid(),
+  approverLevel: z.string(),
+  stage: z.number().int(),
+  status: RequestStatus,
+  comments: z.string().nullable(),
+  decidedAt: z.string().datetime().nullable(),
+  createdAt: z.string().datetime().nullable(),
+})
+
+const ApprovalListQuery = z.object({
+  approverId: z.string().uuid().optional(),
+  status: RequestStatus.optional(),
+  requestId: z.string().uuid().optional(),
+})
+
+const ApprovalDecision = z.object({
+  status: z.enum(['APPROVED', 'REJECTED']),
+  comments: z.string().max(2000).optional(),
+})
+
+const mapApproval = (row: typeof approvals.$inferSelect) => ({
+  id: row.id,
+  requestId: row.requestId,
+  approverId: row.approverId,
+  approverLevel: row.approverLevel,
+  stage: row.stage,
+  status: row.status,
+  comments: row.comments,
+  decidedAt: row.decidedAt ? row.decidedAt.toISOString() : null,
+  createdAt: row.createdAt ? row.createdAt.toISOString() : null,
+})
+
+const resolveRequestStatus = async (requestId: string) => {
+  const approvalRows = await db.select().from(approvals).where(eq(approvals.requestId, requestId))
+  if (approvalRows.length === 0) return 'PENDING' as const
+
+  if (approvalRows.some((row) => row.status === 'REJECTED')) return 'REJECTED' as const
+  if (approvalRows.every((row) => row.status === 'APPROVED')) return 'APPROVED' as const
+  return 'PENDING' as const
+}
+
+const syncRequestStatus = async (requestId: string) => {
+  const nextStatus = await resolveRequestStatus(requestId)
+  const [current] = await db.select({ status: requests.status }).from(requests).where(eq(requests.id, requestId))
+  if (!current || current.status === nextStatus) return
+
+  await db
+    .update(requests)
+    .set({ status: nextStatus, updatedAt: new Date() })
+    .where(eq(requests.id, requestId))
+}
+
+export function registerApprovalRoutes(app: OpenAPIHono) {
+  app.openapi(
+    {
+      method: 'get',
+      path: '/approvals',
+      tags: ['Approvals'],
+      request: { query: ApprovalListQuery },
+      responses: {
+        200: {
+          description: 'Approvals list',
+          content: { 'application/json': { schema: ApprovalResponse.array() } },
+        },
+      },
+    },
+    async (c) => {
+      const filters = c.req.valid('query')
+
+      const conditions: SQL<unknown>[] = []
+      if (filters.approverId) conditions.push(eq(approvals.approverId, filters.approverId))
+      if (filters.status) conditions.push(eq(approvals.status, filters.status))
+      if (filters.requestId) conditions.push(eq(approvals.requestId, filters.requestId))
+
+      const predicate =
+        conditions.length === 0 ? undefined : conditions.length === 1 ? conditions[0] : and(...conditions)
+
+      const rows = predicate
+        ? await db.select().from(approvals).where(predicate).orderBy(approvals.stage, approvals.createdAt)
+        : await db.select().from(approvals).orderBy(approvals.stage, approvals.createdAt)
+
+      return c.json(rows.map(mapApproval))
+    },
+  )
+
+  app.openapi(
+    {
+      method: 'patch',
+      path: '/approvals/{id}',
+      tags: ['Approvals'],
+      request: {
+        params: z.object({ id: z.string().uuid() }),
+        body: { required: true, content: { 'application/json': { schema: ApprovalDecision } } },
+      },
+      responses: {
+        200: { description: 'Approval updated', content: { 'application/json': { schema: ApprovalResponse } } },
+        404: { description: 'Approval not found' },
+        409: { description: 'Approval already decided' },
+      },
+    },
+    async (c) => {
+      const { id } = c.req.valid('param')
+      const payload = ApprovalDecision.parse(await c.req.json())
+
+      const [existing] = await db.select().from(approvals).where(eq(approvals.id, id))
+      if (!existing) return c.json({ error: 'Approval not found' }, 404)
+      if (existing.status !== 'PENDING') return c.json({ error: 'Approval already decided' }, 409)
+
+      const [updated] = await db
+        .update(approvals)
+        .set({
+          status: payload.status,
+          comments: payload.comments ?? null,
+          decidedAt: new Date(),
+        })
+        .where(eq(approvals.id, id))
+        .returning()
+
+      await syncRequestStatus(updated.requestId)
+      return c.json(mapApproval(updated))
+    },
+  )
+}

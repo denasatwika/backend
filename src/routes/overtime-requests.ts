@@ -27,7 +27,7 @@ const ISO_TIME = /^\d{2}:\d{2}$/
 const ApprovalsSeed = z
   .array(
     z.object({
-      approverId: z.string().uuid(),
+      approverId: z.uuid(),
       approverLevel: EmployeeLevel,
       stage: z.number().int().positive(),
       status: RequestStatus.optional().default('PENDING'),
@@ -37,21 +37,21 @@ const ApprovalsSeed = z
 
 const OvertimeCreate = z
   .object({
-    requesterId: z.string().uuid(),
+    requesterId: z.uuid(),
     overtimeDate: z.string().regex(ISO_DATE),
     overtimeStartTime: z.string().regex(ISO_TIME),
     overtimeEndTime: z.string().regex(ISO_TIME),
     overtimeHours: z.number().int().positive(),
     overtimeReason: z.string().max(2000),
     notes: z.string().max(2000).optional(),
-    attachmentUrl: z.string().url().optional(),
+    attachmentUrl: z.url().optional(),
     approvals: ApprovalsSeed,
   })
   .openapi('OvertimeRequestCreate')
 
 const OvertimeResponse = z.object({
-  id: z.string().uuid(),
-  requesterId: z.string().uuid(),
+  id: z.uuid(),
+  requesterId: z.uuid(),
   type: z.literal('OVERTIME'),
   status: RequestStatus,
   overtimeDate: z.string().regex(ISO_DATE),
@@ -61,8 +61,8 @@ const OvertimeResponse = z.object({
   overtimeReason: z.string(),
   notes: z.string().nullable(),
   attachmentUrl: z.string().nullable(),
-  createdAt: z.string().datetime().nullable(),
-  updatedAt: z.string().datetime().nullable(),
+  createdAt: z.iso.datetime().nullable(),
+  updatedAt: z.iso.datetime().nullable(),
 })
 
 type JoinedOvertimeRow = {

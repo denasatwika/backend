@@ -4,7 +4,6 @@ import { pool } from '../src/db/db'
 import { seedDepartments } from './seeder/departments'
 import { seedEmployees } from './seeder/employees'
 import { seedWallets } from './seeder/wallets'
-import { seedAuthNonces, seedUserSessions } from './seeder/auth'
 import { seedRequestsAndApprovals } from './seeder/requests'
 
 async function main() {
@@ -13,8 +12,6 @@ async function main() {
   await seedDepartments()
   await seedEmployees()
   await seedWallets()
-  await seedAuthNonces()
-  await seedUserSessions()
   await seedRequestsAndApprovals()
 
   console.info('✅ Seeding completed successfully.')

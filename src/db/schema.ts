@@ -25,7 +25,7 @@ export const requestStatusEnum = pgEnum('request_status', [
 ])
 
 export const leaveTypeEnum = pgEnum('leave_type', [
-    'ANNUAL', 'SICK', 'UNPAID', 'EMERGENCY', 'MATERNITY', 'PATERNITY',
+    'Sakit', 'Izin', 'Cuti',
 ])
 
 /* ================================

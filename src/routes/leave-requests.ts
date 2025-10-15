@@ -28,7 +28,7 @@ const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
 const ApprovalsSeed = z
   .array(
     z.object({
-      approverId: z.string().uuid(),
+      approverId: z.uuid(),
       approverLevel: EmployeeLevel,
       stage: z.number().int().positive(),
       status: RequestStatus.optional().default('PENDING'),
@@ -38,21 +38,21 @@ const ApprovalsSeed = z
 
 const LeaveCreate = z
   .object({
-    requesterId: z.string().uuid(),
+    requesterId: z.uuid(),
     leaveType: LeaveType,
     leaveStartDate: z.string().regex(ISO_DATE),
     leaveEndDate: z.string().regex(ISO_DATE),
     leaveDays: z.number().int().positive(),
     leaveReason: z.string().max(2000),
     notes: z.string().max(2000).optional(),
-    attachmentUrl: z.string().url().optional(),
+    attachmentUrl: z.url().optional(),
     approvals: ApprovalsSeed,
   })
   .openapi('LeaveRequestCreate')
 
 const LeaveResponse = z.object({
-  id: z.string().uuid(),
-  requesterId: z.string().uuid(),
+  id: z.uuid(),
+  requesterId: z.uuid(),
   type: z.literal('LEAVE'),
   status: RequestStatus,
   leaveType: LeaveType,
@@ -62,8 +62,8 @@ const LeaveResponse = z.object({
   leaveReason: z.string(),
   notes: z.string().nullable(),
   attachmentUrl: z.string().nullable(),
-  createdAt: z.string().datetime().nullable(),
-  updatedAt: z.string().datetime().nullable(),
+  createdAt: z.iso.datetime().nullable(),
+  updatedAt: z.iso.datetime().nullable(),
 })
 
 type JoinedLeaveRow = {
@@ -99,6 +99,11 @@ const fetchLeaveRequestById = async (id: string) => {
   return row ?? null
 }
 
+const fetchLeaveRequestByUserId = async (userId: string) => {
+  const [row] = await buildLeaveQuery().where(and(eq(requests.requesterId, userId), eq(requests.type, 'LEAVE')))
+  return row ?? null
+}
+
 const mapLeaveRequest = (row: JoinedLeaveRow) => ({
   id: row.request.id,
   requesterId: row.request.requesterId,
@@ -122,7 +127,7 @@ export function registerLeaveRequestRoutes(app: OpenAPIHono) {
       path: '/leave-requests',
       tags: ['Leave Requests'],
       request: {
-        query: z.object({ status: RequestStatus.optional(), leaveType: LeaveType.optional() }),
+        query: z.object({ status: RequestStatus.optional(), leaveType: LeaveType.optional(), requesterId: z.uuid().optional() }),
       },
       responses: {
         200: {
@@ -132,7 +137,7 @@ export function registerLeaveRequestRoutes(app: OpenAPIHono) {
       },
     },
     async (c) => {
-      const { status, leaveType } = c.req.valid('query')
+      const { status, leaveType, requesterId } = c.req.valid('query')
 
       const conditions: SQL<unknown>[] = [eq(requests.type, 'LEAVE')]
       if (status) {
@@ -140,6 +145,9 @@ export function registerLeaveRequestRoutes(app: OpenAPIHono) {
       }
       if (leaveType) {
         conditions.push(eq(leaveRequests.leaveType, leaveType))
+      }
+      if (requesterId) {
+        conditions.push(eq(requests.requesterId, requesterId))
       }
 
       const predicate = conditions.length > 1 ? and(...conditions) : conditions[0]
@@ -220,9 +228,9 @@ export function registerLeaveRequestRoutes(app: OpenAPIHono) {
   app.openapi(
     {
       method: 'get',
-      path: '/leave-requests/{id}',
+      path: '/leave-request/{id}',
       tags: ['Leave Requests'],
-      request: { params: z.object({ id: z.string().uuid() }) },
+      request: { params: z.object({ id: z.uuid() }) },
       responses: {
         200: { description: 'Detail', content: { 'application/json': { schema: LeaveResponse } } },
         404: { description: 'Not found' },
@@ -232,6 +240,25 @@ export function registerLeaveRequestRoutes(app: OpenAPIHono) {
       const { id } = c.req.valid('param')
       const row = await fetchLeaveRequestById(id)
       if (!row) return c.json({ error: 'Leave request not found' }, 404)
+      return c.json(mapLeaveRequest(row))
+    },
+  )
+
+  app.openapi(
+    {
+      method: 'get',
+      path: '/leave-requests/by-user/{userId}',
+      tags: ['Leave Requests'],
+      request: { params: z.object({ userId: z.uuid() }) },
+      responses: {
+        200: { description: 'Detail', content: { 'application/json': { schema: LeaveResponse } } },
+        404: { description: 'Not found' },
+      },
+    },
+    async (c) => {
+      const { userId } = c.req.valid('param')
+      const row = await fetchLeaveRequestByUserId(userId)
+      if (!row) return c.json({ error: 'This User does not have any Leave Request' }, 404)
       return c.json(mapLeaveRequest(row))
     },
   )

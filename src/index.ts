@@ -11,6 +11,7 @@ import { registerRequestRoutes } from './routes/requests'
 import { registerAuthRoutes } from './routes/auth' // <-- new
 import { registerOvertimeRequestRoutes } from './routes/overtime-requests'
 import { registerLeaveRequestRoutes } from './routes/leave-requests'
+import { registerApprovalRoutes } from './routes/approvals'
 
 const app = new OpenAPIHono()
 
@@ -53,11 +54,12 @@ app.doc('/openapi.json', {
     { name: 'Requests' },
     { name: 'Overtime Requests' },
     { name: 'Leave Requests' },
+    { name: 'Approvals' },
   ],
   'x-tagGroups': [
     { name: 'Auth', tags: ['Auth'] },
     { name: 'Core', tags: ['Employees', 'Departments', 'Wallets'] },
-    { name: 'Processes', tags: ['Requests', 'Overtime Requests', 'Leave Requests'] },
+    { name: 'Processes', tags: ['Requests', 'Overtime Requests', 'Leave Requests', 'Approvals'] },
   ],
 })
 
@@ -80,6 +82,7 @@ registerWalletRoutes(app)
 registerRequestRoutes(app)
 registerOvertimeRequestRoutes(app)
 registerLeaveRequestRoutes(app)
+registerApprovalRoutes(app)
 
 // Bun server export (for Bun.serve)
 export default {
