@@ -36,6 +36,14 @@ const ApprovalsSeed = z
   )
   .optional()
 
+const AttachmentMeta = z.object({
+  attachmentUrl: z.string().url(),
+  attachmentCid: z.string().optional(),
+  attachmentName: z.string().optional(),
+  attachmentMimeType: z.string().optional(),
+  attachmentSize: z.number().int().positive().optional(),
+})
+
 const LeaveCreate = z
   .object({
     requesterId: z.uuid(),
@@ -45,26 +53,32 @@ const LeaveCreate = z
     leaveDays: z.number().int().positive(),
     leaveReason: z.string().max(2000),
     notes: z.string().max(2000).optional(),
-    attachmentUrl: z.string().url(),
     approvals: ApprovalsSeed,
   })
+  .merge(AttachmentMeta)
   .openapi('LeaveRequestCreate')
 
-const LeaveResponse = z.object({
-  id: z.uuid(),
-  requesterId: z.uuid(),
-  type: z.literal('LEAVE'),
-  status: RequestStatus,
-  leaveType: LeaveType,
-  leaveStartDate: z.string().regex(ISO_DATE),
-  leaveEndDate: z.string().regex(ISO_DATE),
-  leaveDays: z.number(),
-  leaveReason: z.string(),
-  notes: z.string().nullable(),
-  attachmentUrl: z.string().nullable(),
-  createdAt: z.iso.datetime().nullable(),
-  updatedAt: z.iso.datetime().nullable(),
-})
+const LeaveResponse = z
+  .object({
+    id: z.uuid(),
+    requesterId: z.uuid(),
+    type: z.literal('LEAVE'),
+    status: RequestStatus,
+    leaveType: LeaveType,
+    leaveStartDate: z.string().regex(ISO_DATE),
+    leaveEndDate: z.string().regex(ISO_DATE),
+    leaveDays: z.number(),
+    leaveReason: z.string(),
+    notes: z.string().nullable(),
+    attachmentUrl: z.string().nullable(),
+    attachmentCid: z.string().nullable(),
+    attachmentName: z.string().nullable(),
+    attachmentMimeType: z.string().nullable(),
+    attachmentSize: z.number().int().positive().nullable(),
+    createdAt: z.iso.datetime().nullable(),
+    updatedAt: z.iso.datetime().nullable(),
+  })
+  .openapi('LeaveRequest')
 
 type JoinedLeaveRow = {
   request: RequestRow
@@ -116,6 +130,10 @@ const mapLeaveRequest = (row: JoinedLeaveRow) => ({
   leaveReason: row.leave.leaveReason,
   notes: row.request.notes,
   attachmentUrl: row.request.attachmentUrl,
+  attachmentCid: row.request.attachmentCid,
+  attachmentName: row.request.attachmentName,
+  attachmentMimeType: row.request.attachmentMimeType,
+  attachmentSize: row.request.attachmentSize,
   createdAt: asDateTimeString(row.request.createdAt),
   updatedAt: asDateTimeString(row.request.updatedAt),
 })
@@ -190,6 +208,10 @@ export function registerLeaveRequestRoutes(app: OpenAPIHono) {
             status: 'PENDING',
             notes: payload.notes ?? null,
             attachmentUrl: payload.attachmentUrl,
+            attachmentCid: payload.attachmentCid ?? null,
+            attachmentName: payload.attachmentName ?? null,
+            attachmentMimeType: payload.attachmentMimeType ?? null,
+            attachmentSize: payload.attachmentSize ?? null,
           })
           .returning()
 

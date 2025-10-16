@@ -2,6 +2,12 @@ import { randomUUID } from 'node:crypto'
 
 const PINATA_ENDPOINT = 'https://api.pinata.cloud/pinning/pinFileToIPFS'
 
+type UploadPayload = {
+  filename: string
+  mimeType: string
+  content: Uint8Array
+}
+
 type UploadOptions = {
   directory?: string
 }
@@ -9,6 +15,7 @@ type UploadOptions = {
 type PinataResponse = {
   cid: string
   gatewayUrl: string
+  name: string
 }
 
 const assertEnv = (value: string | undefined, key: string) => {
@@ -18,10 +25,18 @@ const assertEnv = (value: string | undefined, key: string) => {
   return value
 }
 
-export async function uploadToPinata(file: File, opts: UploadOptions = {}): Promise<PinataResponse> {
-  const jwt = Bun.env.PINATA_JWT
-  const apiKey = Bun.env.PINATA_API_KEY
-  const apiSecret = Bun.env.PINATA_API_SECRET
+const sanitizeFilename = (rawName: string, fallback: string) => {
+  const trimmed = rawName.trim()
+  if (!trimmed) return fallback
+
+  const cleaned = trimmed.replace(/[^\w.\-]/g, '_')
+  return cleaned.length > 0 ? cleaned : fallback
+}
+
+export async function uploadToPinata(payload: UploadPayload, opts: UploadOptions = {}): Promise<PinataResponse> {
+  const jwt = process.env.PINATA_JWT
+  const apiKey = process.env.PINATA_API_KEY
+  const apiSecret = process.env.PINATA_API_SECRET
   const gatewayBase = Bun.env.PINATA_GATEWAY_URL ?? 'https://gateway.pinata.cloud/ipfs'
 
   if (!jwt && !(apiKey && apiSecret)) {
@@ -29,11 +44,24 @@ export async function uploadToPinata(file: File, opts: UploadOptions = {}): Prom
   }
 
   const uploadId = randomUUID()
-  const sanitizedName = file.name || `attachment-${uploadId}`
+  const baseName = payload.filename || `attachment-${uploadId}`
+  const sanitizedName = sanitizeFilename(baseName, `attachment-${uploadId}`)
   const directory = opts.directory ?? 'attachments'
 
+  const normalizedContent =
+    payload.content.byteOffset === 0 && payload.content.byteLength === payload.content.buffer.byteLength
+      ? payload.content
+      : payload.content.slice()
+
+  const arrayBuffer = (normalizedContent.buffer as ArrayBuffer).slice(
+    normalizedContent.byteOffset,
+    normalizedContent.byteOffset + normalizedContent.byteLength,
+  )
+
+  const blob = new Blob([arrayBuffer], { type: payload.mimeType })
+
   const formData = new FormData()
-  formData.append('file', file, sanitizedName)
+  formData.append('file', blob, sanitizedName)
   formData.append(
     'pinataMetadata',
     JSON.stringify({
@@ -65,5 +93,6 @@ export async function uploadToPinata(file: File, opts: UploadOptions = {}): Prom
   return {
     cid,
     gatewayUrl: `${gatewayBase}/${cid}`,
+    name: sanitizedName,
   }
 }

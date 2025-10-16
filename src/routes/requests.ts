@@ -35,26 +35,32 @@ const EmployeeLevel = z.enum(employeeLevelEnum.enumValues)
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
 
-const RequestResponse = z.object({
-  id: z.string().uuid(),
-  requesterId: z.string().uuid(),
-  type: RequestType,
-  status: RequestStatus,
-  overtimeDate: z.string().regex(ISO_DATE).nullable(),
-  overtimeStartTime: z.string().nullable(),
-  overtimeEndTime: z.string().nullable(),
-  overtimeHours: z.number().nullable(),
-  overtimeReason: z.string().nullable(),
-  leaveType: LeaveType.nullable(),
-  leaveStartDate: z.string().regex(ISO_DATE).nullable(),
-  leaveEndDate: z.string().regex(ISO_DATE).nullable(),
-  leaveDays: z.number().nullable(),
-  leaveReason: z.string().nullable(),
-  notes: z.string().nullable(),
-  attachmentUrl: z.string().nullable(),
-  createdAt: z.string().datetime().nullable(),
-  updatedAt: z.string().datetime().nullable(),
-})
+const RequestResponse = z
+  .object({
+    id: z.string().uuid(),
+    requesterId: z.string().uuid(),
+    type: RequestType,
+    status: RequestStatus,
+    overtimeDate: z.string().regex(ISO_DATE).nullable(),
+    overtimeStartTime: z.string().nullable(),
+    overtimeEndTime: z.string().nullable(),
+    overtimeHours: z.number().nullable(),
+    overtimeReason: z.string().nullable(),
+    leaveType: LeaveType.nullable(),
+    leaveStartDate: z.string().regex(ISO_DATE).nullable(),
+    leaveEndDate: z.string().regex(ISO_DATE).nullable(),
+    leaveDays: z.number().nullable(),
+    leaveReason: z.string().nullable(),
+    notes: z.string().nullable(),
+    attachmentUrl: z.string().nullable(),
+    attachmentCid: z.string().nullable(),
+    attachmentName: z.string().nullable(),
+    attachmentMimeType: z.string().nullable(),
+    attachmentSize: z.number().int().positive().nullable(),
+    createdAt: z.string().datetime().nullable(),
+    updatedAt: z.string().datetime().nullable(),
+  })
+  .openapi('Request')
 
 const ApprovalResponse = z.object({
   id: z.string().uuid(),
@@ -79,31 +85,41 @@ const ApprovalsSeed = z
   )
   .optional()
 
-const OvertimeCreate = z.object({
-  type: z.literal('OVERTIME'),
-  requesterId: z.string().uuid(),
-  overtimeDate: z.string().regex(ISO_DATE),
-  overtimeStartTime: z.string().regex(/^\d{2}:\d{2}$/),
-  overtimeEndTime: z.string().regex(/^\d{2}:\d{2}$/),
-  overtimeHours: z.number().int().positive(),
-  overtimeReason: z.string().max(2000),
-  notes: z.string().max(2000).optional(),
+const AttachmentMeta = z.object({
   attachmentUrl: z.string().url(),
-  approvals: ApprovalsSeed,
+  attachmentCid: z.string().optional(),
+  attachmentName: z.string().optional(),
+  attachmentMimeType: z.string().optional(),
+  attachmentSize: z.number().int().positive().optional(),
 })
 
-const LeaveCreate = z.object({
-  type: z.literal('LEAVE'),
-  requesterId: z.string().uuid(),
-  leaveType: LeaveType,
-  leaveStartDate: z.string().regex(ISO_DATE),
-  leaveEndDate: z.string().regex(ISO_DATE),
-  leaveDays: z.number().int().positive(),
-  leaveReason: z.string().max(2000),
-  notes: z.string().max(2000).optional(),
-  attachmentUrl: z.string().url(),
-  approvals: ApprovalsSeed,
-})
+const OvertimeCreate = z
+  .object({
+    type: z.literal('OVERTIME'),
+    requesterId: z.string().uuid(),
+    overtimeDate: z.string().regex(ISO_DATE),
+    overtimeStartTime: z.string().regex(/^\d{2}:\d{2}$/),
+    overtimeEndTime: z.string().regex(/^\d{2}:\d{2}$/),
+    overtimeHours: z.number().int().positive(),
+    overtimeReason: z.string().max(2000),
+    notes: z.string().max(2000).optional(),
+    approvals: ApprovalsSeed,
+  })
+  .merge(AttachmentMeta)
+
+const LeaveCreate = z
+  .object({
+    type: z.literal('LEAVE'),
+    requesterId: z.string().uuid(),
+    leaveType: LeaveType,
+    leaveStartDate: z.string().regex(ISO_DATE),
+    leaveEndDate: z.string().regex(ISO_DATE),
+    leaveDays: z.number().int().positive(),
+    leaveReason: z.string().max(2000),
+    notes: z.string().max(2000).optional(),
+    approvals: ApprovalsSeed,
+  })
+  .merge(AttachmentMeta)
 
 const RequestCreate = z.discriminatedUnion('type', [OvertimeCreate, LeaveCreate]).openapi('RequestCreate')
 
@@ -112,6 +128,10 @@ const RequestUpdate = z
     status: RequestStatus.optional(),
     notes: z.string().max(2000).optional(),
     attachmentUrl: z.string().url().optional(),
+    attachmentCid: z.string().optional(),
+    attachmentName: z.string().optional(),
+    attachmentMimeType: z.string().optional(),
+    attachmentSize: z.number().int().positive().optional(),
   })
   .openapi('RequestUpdate')
 
@@ -183,6 +203,10 @@ const mapRequest = (row: JoinedRequestRow) => {
     leaveReason: leave?.leaveReason ?? null,
     notes: request.notes,
     attachmentUrl: request.attachmentUrl,
+    attachmentCid: request.attachmentCid,
+    attachmentName: request.attachmentName,
+    attachmentMimeType: request.attachmentMimeType,
+    attachmentSize: request.attachmentSize,
     createdAt: asDateTimeString(request.createdAt),
     updatedAt: asDateTimeString(request.updatedAt),
   }
@@ -266,6 +290,10 @@ export function registerRequestRoutes(app: OpenAPIHono) {
             status: 'PENDING',
             notes: payload.notes ?? null,
             attachmentUrl: payload.attachmentUrl,
+            attachmentCid: payload.attachmentCid ?? null,
+            attachmentName: payload.attachmentName ?? null,
+            attachmentMimeType: payload.attachmentMimeType ?? null,
+            attachmentSize: payload.attachmentSize ?? null,
           })
           .returning()
 

@@ -1,5 +1,6 @@
 import { OpenAPIHono } from '@hono/zod-openapi'
 import { z } from '@hono/zod-openapi'
+import { fileTypeFromBuffer } from 'file-type'
 
 import { uploadToPinata } from '../lib/pinata'
 
@@ -8,7 +9,74 @@ const ALLOWED_MIME = new Set([
   'image/jpeg',
   'image/png',
   'image/webp',
+  'image/heic',
+  'image/heic-sequence',
+  'image/heif',
+  'image/heif-sequence',
 ])
+
+const EXTENSION_MIME_MAP: Record<string, string> = {
+  pdf: 'application/pdf',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  jfif: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+  heic: 'image/heic',
+  heif: 'image/heif',
+}
+
+const normalizeMime = (mime?: string | null) => mime?.split(';')[0]?.trim().toLowerCase() ?? null
+
+const lookupAllowedMime = (mime?: string | null) => {
+  const normalized = normalizeMime(mime)
+  return normalized && ALLOWED_MIME.has(normalized) ? normalized : null
+}
+
+const lookupByExtension = (extension?: string | null) => {
+  const normalized = extension?.toLowerCase()
+  if (!normalized) return null
+
+  const candidate = EXTENSION_MIME_MAP[normalized]
+  return candidate && ALLOWED_MIME.has(candidate) ? candidate : null
+}
+
+const lookupFromFilename = (filename?: string | null) => {
+  const ext = filename?.split('.').pop()
+  return lookupByExtension(ext)
+}
+
+const getBlobName = (value: Blob) => {
+  const candidate = value as { name?: unknown }
+  const name = candidate.name
+  if (typeof name === 'string' && name.trim().length > 0) {
+    return name
+  }
+  return undefined
+}
+
+const resolveMimeType = async (bytes: Uint8Array, declared?: string | null, filename?: string) => {
+  const declaredMatch = lookupAllowedMime(declared)
+  if (declaredMatch) return declaredMatch
+
+  const extensionMatch = lookupFromFilename(filename)
+  if (extensionMatch) return extensionMatch
+
+  if (!bytes.byteLength) {
+    return null
+  }
+
+  const detected = await fileTypeFromBuffer(bytes)
+  if (detected) {
+    const signatureMatch = lookupAllowedMime(detected.mime)
+    if (signatureMatch) return signatureMatch
+
+    const detectedExtensionMatch = lookupByExtension(detected.ext)
+    if (detectedExtensionMatch) return detectedExtensionMatch
+  }
+
+  return null
+}
 
 const MAX_ATTACHMENT_BYTES = Number(Bun.env.MAX_ATTACHMENT_BYTES ?? 5 * 1024 * 1024)
 
@@ -19,6 +87,18 @@ const UploadResponse = z.object({
   size: z.number().int(),
   mimeType: z.string(),
 })
+
+const UploadFormSchema = z
+  .object({
+    file: z
+      .instanceof(File)
+      .openapi({
+        type: 'string',
+        format: 'binary',
+      })
+      .describe('Supporting evidence attachment'),
+  })
+  .openapi('UploadAttachmentForm')
 
 export function registerUploadRoutes(app: OpenAPIHono) {
   app.openapi(
@@ -31,9 +111,7 @@ export function registerUploadRoutes(app: OpenAPIHono) {
           required: true,
           content: {
             'multipart/form-data': {
-              schema: z.object({
-                file: z.instanceof(File, { message: 'file is required' }),
-              }),
+              schema: UploadFormSchema,
             },
           },
         },
@@ -49,26 +127,46 @@ export function registerUploadRoutes(app: OpenAPIHono) {
     },
     async (c) => {
       const form = await c.req.formData()
-      const file = form.get('file')
-      if (!(file instanceof File)) {
+      const formValue = form.get('file')
+
+      if (!(formValue instanceof Blob)) {
         return c.json({ error: 'file is required' }, 400)
       }
 
-      if (!file.type || !ALLOWED_MIME.has(file.type)) {
-        return c.json({ error: 'Unsupported file type' }, 415)
+      const filename = getBlobName(formValue)
+      const fileSize = formValue.size
+
+      if (!fileSize) {
+        return c.json({ error: 'File is empty' }, 400)
       }
 
-      if (file.size > MAX_ATTACHMENT_BYTES) {
+      if (fileSize > MAX_ATTACHMENT_BYTES) {
         return c.json({ error: 'File exceeds maximum size' }, 400)
       }
 
-      const { cid, gatewayUrl } = await uploadToPinata(file, { directory: 'requests' })
+      const buffer = await formValue.arrayBuffer()
+      const bytes = new Uint8Array(buffer)
+
+      const mimeType = await resolveMimeType(bytes, formValue.type, filename)
+      if (!mimeType) {
+        return c.json({ error: 'Unsupported file type' }, 415)
+      }
+
+      const uploadResult = await uploadToPinata(
+        {
+          filename: filename ?? 'attachment',
+          mimeType,
+          content: bytes,
+        },
+        { directory: 'requests' },
+      )
+
       return c.json({
-        cid,
-        url: gatewayUrl,
-        name: file.name,
-        size: file.size,
-        mimeType: file.type,
+        cid: uploadResult.cid,
+        url: uploadResult.gatewayUrl,
+        name: uploadResult.name,
+        size: fileSize,
+        mimeType,
       })
     },
   )

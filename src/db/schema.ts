@@ -136,6 +136,10 @@ export const requests = pgTable('requests', {
     status: requestStatusEnum('status').notNull().default('PENDING'),
     notes: text('notes'),
     attachmentUrl: varchar('attachment_url', { length: 500 }),
+    attachmentCid: varchar('attachment_cid', { length: 100 }),
+    attachmentName: varchar('attachment_name', { length: 255 }),
+    attachmentMimeType: varchar('attachment_mime_type', { length: 120 }),
+    attachmentSize: integer('attachment_size'),
 
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow(),

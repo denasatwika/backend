@@ -35,6 +35,14 @@ const ApprovalsSeed = z
   )
   .optional()
 
+const AttachmentMeta = z.object({
+  attachmentUrl: z.string().url(),
+  attachmentCid: z.string().optional(),
+  attachmentName: z.string().optional(),
+  attachmentMimeType: z.string().optional(),
+  attachmentSize: z.number().int().positive().optional(),
+})
+
 const OvertimeCreate = z
   .object({
     requesterId: z.uuid(),
@@ -44,26 +52,32 @@ const OvertimeCreate = z
     overtimeHours: z.number().int().positive(),
     overtimeReason: z.string().max(2000),
     notes: z.string().max(2000).optional(),
-    attachmentUrl: z.string().url(),
     approvals: ApprovalsSeed,
   })
+  .merge(AttachmentMeta)
   .openapi('OvertimeRequestCreate')
 
-const OvertimeResponse = z.object({
-  id: z.uuid(),
-  requesterId: z.uuid(),
-  type: z.literal('OVERTIME'),
-  status: RequestStatus,
-  overtimeDate: z.string().regex(ISO_DATE),
-  overtimeStartTime: z.string().regex(ISO_TIME),
-  overtimeEndTime: z.string().regex(ISO_TIME),
-  overtimeHours: z.number(),
-  overtimeReason: z.string(),
-  notes: z.string().nullable(),
-  attachmentUrl: z.string().nullable(),
-  createdAt: z.iso.datetime().nullable(),
-  updatedAt: z.iso.datetime().nullable(),
-})
+const OvertimeResponse = z
+  .object({
+    id: z.uuid(),
+    requesterId: z.uuid(),
+    type: z.literal('OVERTIME'),
+    status: RequestStatus,
+    overtimeDate: z.string().regex(ISO_DATE),
+    overtimeStartTime: z.string().regex(ISO_TIME),
+    overtimeEndTime: z.string().regex(ISO_TIME),
+    overtimeHours: z.number(),
+    overtimeReason: z.string(),
+    notes: z.string().nullable(),
+    attachmentUrl: z.string().nullable(),
+    attachmentCid: z.string().nullable(),
+    attachmentName: z.string().nullable(),
+    attachmentMimeType: z.string().nullable(),
+    attachmentSize: z.number().int().positive().nullable(),
+    createdAt: z.iso.datetime().nullable(),
+    updatedAt: z.iso.datetime().nullable(),
+  })
+  .openapi('OvertimeRequest')
 
 type JoinedOvertimeRow = {
   request: RequestRow
@@ -116,6 +130,10 @@ const mapOvertimeRequest = (row: JoinedOvertimeRow) => ({
   overtimeReason: row.overtime.overtimeReason,
   notes: row.request.notes,
   attachmentUrl: row.request.attachmentUrl,
+  attachmentCid: row.request.attachmentCid,
+  attachmentName: row.request.attachmentName,
+  attachmentMimeType: row.request.attachmentMimeType,
+  attachmentSize: row.request.attachmentSize,
   createdAt: asDateTimeString(row.request.createdAt),
   updatedAt: asDateTimeString(row.request.updatedAt),
 })
@@ -184,6 +202,10 @@ export function registerOvertimeRequestRoutes(app: OpenAPIHono) {
             status: 'PENDING',
             notes: payload.notes ?? null,
             attachmentUrl: payload.attachmentUrl,
+            attachmentCid: payload.attachmentCid ?? null,
+            attachmentName: payload.attachmentName ?? null,
+            attachmentMimeType: payload.attachmentMimeType ?? null,
+            attachmentSize: payload.attachmentSize ?? null,
           })
           .returning()
 
