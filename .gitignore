@@ -1,4 +1,7 @@
 # deps
 node_modules/
 
-.env*
+# environment overrides (keep secrets local)
+.env
+.env.*
+!.env.example

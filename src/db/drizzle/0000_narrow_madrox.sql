@@ -1,8 +1,68 @@
-CREATE TYPE "public"."employee_level" AS ENUM('EMPLOYEE', 'SUPERVISOR', 'CHIEF', 'HR');--> statement-breakpoint
-CREATE TYPE "public"."employment_type" AS ENUM('FULL_TIME', 'PROBATION', 'INTERN');--> statement-breakpoint
-CREATE TYPE "public"."leave_type" AS ENUM('ANNUAL', 'SICK', 'UNPAID', 'EMERGENCY', 'MATERNITY', 'PATERNITY');--> statement-breakpoint
-CREATE TYPE "public"."request_status" AS ENUM('PENDING', 'APPROVED', 'REJECTED', 'CANCELLED');--> statement-breakpoint
-CREATE TYPE "public"."request_type" AS ENUM('OVERTIME', 'LEAVE');--> statement-breakpoint
+DO $$
+BEGIN
+	IF NOT EXISTS (
+		SELECT 1
+		FROM pg_type t
+		JOIN pg_namespace n ON n.oid = t.typnamespace
+		WHERE t.typname = 'employee_level'
+		  AND n.nspname = 'public'
+	) THEN
+		CREATE TYPE "public"."employee_level" AS ENUM('EMPLOYEE', 'SUPERVISOR', 'CHIEF', 'HR');
+	END IF;
+END $$;
+--> statement-breakpoint
+DO $$
+BEGIN
+	IF NOT EXISTS (
+		SELECT 1
+		FROM pg_type t
+		JOIN pg_namespace n ON n.oid = t.typnamespace
+		WHERE t.typname = 'employment_type'
+		  AND n.nspname = 'public'
+	) THEN
+		CREATE TYPE "public"."employment_type" AS ENUM('FULL_TIME', 'PROBATION', 'INTERN');
+	END IF;
+END $$;
+--> statement-breakpoint
+DO $$
+BEGIN
+	IF NOT EXISTS (
+		SELECT 1
+		FROM pg_type t
+		JOIN pg_namespace n ON n.oid = t.typnamespace
+		WHERE t.typname = 'leave_type'
+		  AND n.nspname = 'public'
+	) THEN
+		CREATE TYPE "public"."leave_type" AS ENUM('ANNUAL', 'SICK', 'UNPAID', 'EMERGENCY', 'MATERNITY', 'PATERNITY');
+	END IF;
+END $$;
+--> statement-breakpoint
+DO $$
+BEGIN
+	IF NOT EXISTS (
+		SELECT 1
+		FROM pg_type t
+		JOIN pg_namespace n ON n.oid = t.typnamespace
+		WHERE t.typname = 'request_status'
+		  AND n.nspname = 'public'
+	) THEN
+		CREATE TYPE "public"."request_status" AS ENUM('PENDING', 'APPROVED', 'REJECTED', 'CANCELLED');
+	END IF;
+END $$;
+--> statement-breakpoint
+DO $$
+BEGIN
+	IF NOT EXISTS (
+		SELECT 1
+		FROM pg_type t
+		JOIN pg_namespace n ON n.oid = t.typnamespace
+		WHERE t.typname = 'request_type'
+		  AND n.nspname = 'public'
+	) THEN
+		CREATE TYPE "public"."request_type" AS ENUM('OVERTIME', 'LEAVE');
+	END IF;
+END $$;
+--> statement-breakpoint
 CREATE TABLE "approvals" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
 	"request_id" uuid NOT NULL,

@@ -3,13 +3,22 @@ import { z } from '@hono/zod-openapi'
 import { and, eq, type SQL } from 'drizzle-orm'
 
 import { db } from '../db/db'
-import { approvals, requestStatusEnum, requests } from '../db/schema'
+import {
+  approvals,
+  leaveRequests,
+  overtimeRequests,
+  requestStatusEnum,
+  requestTypeEnum,
+} from '../db/schema'
 
 const RequestStatus = z.enum(requestStatusEnum.enumValues)
+const RequestType = z.enum(requestTypeEnum.enumValues)
+type RequestTypeValue = (typeof requestTypeEnum.enumValues)[number]
 
 const ApprovalResponse = z.object({
   id: z.string().uuid(),
   requestId: z.string().uuid(),
+  requestType: RequestType,
   approverId: z.string().uuid(),
   approverLevel: z.string(),
   stage: z.number().int(),
@@ -23,6 +32,7 @@ const ApprovalListQuery = z.object({
   approverId: z.string().uuid().optional(),
   status: RequestStatus.optional(),
   requestId: z.string().uuid().optional(),
+  requestType: RequestType.optional(),
 })
 
 const ApprovalDecision = z.object({
@@ -30,20 +40,30 @@ const ApprovalDecision = z.object({
   comments: z.string().max(2000).optional(),
 })
 
+const asDateTimeString = (value: Date | string | null | undefined) => {
+  if (!value) return null
+  if (value instanceof Date) return value.toISOString()
+  return value
+}
+
 const mapApproval = (row: typeof approvals.$inferSelect) => ({
   id: row.id,
   requestId: row.requestId,
+  requestType: row.requestType,
   approverId: row.approverId,
   approverLevel: row.approverLevel,
   stage: row.stage,
   status: row.status,
   comments: row.comments,
-  decidedAt: row.decidedAt ? row.decidedAt.toISOString() : null,
-  createdAt: row.createdAt ? row.createdAt.toISOString() : null,
+  decidedAt: asDateTimeString(row.decidedAt),
+  createdAt: asDateTimeString(row.createdAt),
 })
 
-const resolveRequestStatus = async (requestId: string) => {
-  const approvalRows = await db.select().from(approvals).where(eq(approvals.requestId, requestId))
+const resolveRequestStatus = async (requestType: RequestTypeValue, requestId: string) => {
+  const approvalRows = await db
+    .select()
+    .from(approvals)
+    .where(and(eq(approvals.requestType, requestType), eq(approvals.requestId, requestId)))
   if (approvalRows.length === 0) return 'PENDING' as const
 
   if (approvalRows.some((row) => row.status === 'REJECTED')) return 'REJECTED' as const
@@ -51,15 +71,33 @@ const resolveRequestStatus = async (requestId: string) => {
   return 'PENDING' as const
 }
 
-const syncRequestStatus = async (requestId: string) => {
-  const nextStatus = await resolveRequestStatus(requestId)
-  const [current] = await db.select({ status: requests.status }).from(requests).where(eq(requests.id, requestId))
+const syncRequestStatus = async (requestType: RequestTypeValue, requestId: string) => {
+  const nextStatus = await resolveRequestStatus(requestType, requestId)
+
+  if (requestType === 'OVERTIME') {
+    const [current] = await db
+      .select({ status: overtimeRequests.status })
+      .from(overtimeRequests)
+      .where(eq(overtimeRequests.id, requestId))
+    if (!current || current.status === nextStatus) return
+
+    await db
+      .update(overtimeRequests)
+      .set({ status: nextStatus, updatedAt: new Date() })
+      .where(eq(overtimeRequests.id, requestId))
+    return
+  }
+
+  const [current] = await db
+    .select({ status: leaveRequests.status })
+    .from(leaveRequests)
+    .where(eq(leaveRequests.id, requestId))
   if (!current || current.status === nextStatus) return
 
   await db
-    .update(requests)
+    .update(leaveRequests)
     .set({ status: nextStatus, updatedAt: new Date() })
-    .where(eq(requests.id, requestId))
+    .where(eq(leaveRequests.id, requestId))
 }
 
 export function registerApprovalRoutes(app: OpenAPIHono) {
@@ -84,6 +122,7 @@ export function registerApprovalRoutes(app: OpenAPIHono) {
       if (filters.approverId) conditions.push(eq(approvals.approverId, filters.approverId))
       if (filters.status) conditions.push(eq(approvals.status, filters.status))
       if (filters.requestId) conditions.push(eq(approvals.requestId, filters.requestId))
+      if (filters.requestType) conditions.push(eq(approvals.requestType, filters.requestType))
 
       const predicate =
         conditions.length === 0 ? undefined : conditions.length === 1 ? conditions[0] : and(...conditions)
@@ -130,7 +169,7 @@ export function registerApprovalRoutes(app: OpenAPIHono) {
         .where(eq(approvals.id, id))
         .returning()
 
-      await syncRequestStatus(updated.requestId)
+      await syncRequestStatus(existing.requestType, existing.requestId)
       return c.json(mapApproval(updated))
     },
   )

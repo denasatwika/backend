@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 
-import { and, eq } from 'drizzle-orm'
-import type { InferSelectModel, SQL } from 'drizzle-orm'
+import { eq } from 'drizzle-orm'
+import type { InferSelectModel } from 'drizzle-orm'
 import { OpenAPIHono } from '@hono/zod-openapi'
 import { z } from '@hono/zod-openapi'
 
@@ -12,10 +12,8 @@ import {
   employeeLevelEnum,
   overtimeRequests,
   requestStatusEnum,
-  requests,
 } from '../db/schema'
 
-type RequestRow = InferSelectModel<typeof requests>
 type OvertimeRow = InferSelectModel<typeof overtimeRequests>
 
 const RequestStatus = z.enum(requestStatusEnum.enumValues)
@@ -79,10 +77,7 @@ const OvertimeResponse = z
   })
   .openapi('OvertimeRequest')
 
-type JoinedOvertimeRow = {
-  request: RequestRow
-  overtime: OvertimeRow
-}
+type OvertimeResponseType = z.infer<typeof OvertimeResponse>
 
 const toDate = (value: string) => value
 const toTime = (value: string) => `${value}:00`
@@ -104,39 +99,30 @@ const asTimeString = (value: string | null | undefined) => {
   return value.slice(0, 5)
 }
 
-const buildOvertimeQuery = () =>
-  db
-    .select({
-      request: requests,
-      overtime: overtimeRequests,
-    })
-    .from(overtimeRequests)
-    .innerJoin(requests, eq(overtimeRequests.requestId, requests.id))
+const mapOvertimeRow = (row: OvertimeRow): OvertimeResponseType => ({
+  id: row.id,
+  requesterId: row.requesterId,
+  type: 'OVERTIME' as const,
+  status: row.status,
+  overtimeDate: asDateString(row.overtimeDate)!,
+  overtimeStartTime: asTimeString(row.overtimeStartTime)!,
+  overtimeEndTime: asTimeString(row.overtimeEndTime)!,
+  overtimeHours: row.overtimeHours,
+  overtimeReason: row.overtimeReason,
+  notes: row.notes ?? null,
+  attachmentUrl: row.attachmentUrl ?? null,
+  attachmentCid: row.attachmentCid ?? null,
+  attachmentName: row.attachmentName ?? null,
+  attachmentMimeType: row.attachmentMimeType ?? null,
+  attachmentSize: row.attachmentSize ?? null,
+  createdAt: asDateTimeString(row.createdAt),
+  updatedAt: asDateTimeString(row.updatedAt),
+})
 
 const fetchOvertimeRequestById = async (id: string) => {
-  const [row] = await buildOvertimeQuery().where(and(eq(requests.id, id), eq(requests.type, 'OVERTIME')))
+  const [row] = await db.select().from(overtimeRequests).where(eq(overtimeRequests.id, id))
   return row ?? null
 }
-
-const mapOvertimeRequest = (row: JoinedOvertimeRow) => ({
-  id: row.request.id,
-  requesterId: row.request.requesterId,
-  type: 'OVERTIME' as const,
-  status: row.request.status,
-  overtimeDate: asDateString(row.overtime.overtimeDate)!,
-  overtimeStartTime: asTimeString(row.overtime.overtimeStartTime)!,
-  overtimeEndTime: asTimeString(row.overtime.overtimeEndTime)!,
-  overtimeHours: row.overtime.overtimeHours,
-  overtimeReason: row.overtime.overtimeReason,
-  notes: row.request.notes,
-  attachmentUrl: row.request.attachmentUrl,
-  attachmentCid: row.request.attachmentCid,
-  attachmentName: row.request.attachmentName,
-  attachmentMimeType: row.request.attachmentMimeType,
-  attachmentSize: row.request.attachmentSize,
-  createdAt: asDateTimeString(row.request.createdAt),
-  updatedAt: asDateTimeString(row.request.updatedAt),
-})
 
 export function registerOvertimeRequestRoutes(app: OpenAPIHono) {
   // Lists overtime submissions, optionally filtered by status for managers.
@@ -158,14 +144,11 @@ export function registerOvertimeRequestRoutes(app: OpenAPIHono) {
     async (c) => {
       const { status } = c.req.valid('query')
 
-      const conditions: SQL<unknown>[] = [eq(requests.type, 'OVERTIME')]
-      if (status) {
-        conditions.push(eq(requests.status, status))
-      }
+      const rows = status
+        ? await db.select().from(overtimeRequests).where(eq(overtimeRequests.status, status))
+        : await db.select().from(overtimeRequests)
 
-      const predicate = conditions.length > 1 ? and(...conditions) : conditions[0]
-      const rows = await buildOvertimeQuery().where(predicate)
-      return c.json(rows.map(mapOvertimeRequest))
+      return c.json(rows.map(mapOvertimeRow))
     },
   )
 
@@ -193,15 +176,19 @@ export function registerOvertimeRequestRoutes(app: OpenAPIHono) {
       if (!requester) return c.json({ error: 'Requester not found' }, 404)
 
       const created = await db.transaction(async (tx) => {
-        const [requestRow] = await tx
-          .insert(requests)
+        const [row] = await tx
+          .insert(overtimeRequests)
           .values({
             id: randomUUID(),
             requesterId: payload.requesterId,
-            type: 'OVERTIME',
             status: 'PENDING',
+            overtimeDate: toDate(payload.overtimeDate),
+            overtimeStartTime: toTime(payload.overtimeStartTime),
+            overtimeEndTime: toTime(payload.overtimeEndTime),
+            overtimeHours: payload.overtimeHours,
+            overtimeReason: payload.overtimeReason,
             notes: payload.notes ?? null,
-            attachmentUrl: payload.attachmentUrl,
+            attachmentUrl: payload.attachmentUrl ?? null,
             attachmentCid: payload.attachmentCid ?? null,
             attachmentName: payload.attachmentName ?? null,
             attachmentMimeType: payload.attachmentMimeType ?? null,
@@ -209,20 +196,12 @@ export function registerOvertimeRequestRoutes(app: OpenAPIHono) {
           })
           .returning()
 
-        await tx.insert(overtimeRequests).values({
-          requestId: requestRow.id,
-          overtimeDate: toDate(payload.overtimeDate),
-          overtimeStartTime: toTime(payload.overtimeStartTime),
-          overtimeEndTime: toTime(payload.overtimeEndTime),
-          overtimeHours: payload.overtimeHours,
-          overtimeReason: payload.overtimeReason,
-        })
-
         if (payload.approvals && payload.approvals.length > 0) {
           await tx.insert(approvals).values(
             payload.approvals.map((appr) => ({
               id: randomUUID(),
-              requestId: requestRow.id,
+              requestType: 'OVERTIME' as const,
+              requestId: row.id,
               approverId: appr.approverId,
               approverLevel: appr.approverLevel,
               stage: appr.stage,
@@ -233,13 +212,10 @@ export function registerOvertimeRequestRoutes(app: OpenAPIHono) {
           )
         }
 
-        return requestRow
+        return row
       })
 
-      const row = await fetchOvertimeRequestById(created.id)
-      if (!row) return c.json({ error: 'Failed to load created request' }, 500)
-
-      return c.json(mapOvertimeRequest(row), 201)
+      return c.json(mapOvertimeRow(created), 201)
     },
   )
 
@@ -259,7 +235,7 @@ export function registerOvertimeRequestRoutes(app: OpenAPIHono) {
       const { id } = c.req.valid('param')
       const row = await fetchOvertimeRequestById(id)
       if (!row) return c.json({ error: 'Overtime request not found' }, 404)
-      return c.json(mapOvertimeRequest(row))
+      return c.json(mapOvertimeRow(row))
     },
   )
 }

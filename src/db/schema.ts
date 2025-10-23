@@ -127,58 +127,59 @@ export const userSessions = pgTable('user_sessions', {
    📝 REQUESTS
    — use Postgres date/time types for sane checks
 ================================ */
-export const requests = pgTable('requests', {
+export const overtimeRequests = pgTable('overtime_requests', {
     id: uuid('id').primaryKey().defaultRandom(),
     requesterId: uuid('requester_id')
         .references(() => employees.id, { onDelete: 'restrict' })
         .notNull(),
-    type: requestTypeEnum('type').notNull(),
     status: requestStatusEnum('status').notNull().default('PENDING'),
+    overtimeDate: date('overtime_date').notNull(),
+    overtimeStartTime: time('overtime_start_time').notNull(), // HH:MM:ss
+    overtimeEndTime: time('overtime_end_time').notNull(),
+    overtimeHours: integer('overtime_hours').notNull(),
+    overtimeReason: text('overtime_reason').notNull(),
     notes: text('notes'),
     attachmentUrl: varchar('attachment_url', { length: 500 }),
     attachmentCid: varchar('attachment_cid', { length: 100 }),
     attachmentName: varchar('attachment_name', { length: 255 }),
     attachmentMimeType: varchar('attachment_mime_type', { length: 120 }),
     attachmentSize: integer('attachment_size'),
-
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow(),
-}, (t) => [
-    index('ix_requests_requester').on(t.requesterId),
-    index('ix_requests_type').on(t.type),
-
-    // if both times present then end > start
-])
-
-export const overtimeRequests = pgTable('overtime_requests', {
-    requestId: uuid('request_id')
-        .primaryKey()
-        .references(() => requests.id, { onDelete: 'cascade' }),
-    overtimeDate: date('overtime_date').notNull(),
-    overtimeStartTime: time('overtime_start_time').notNull(), // HH:MM:ss
-    overtimeEndTime: time('overtime_end_time').notNull(),
-    overtimeHours: integer('overtime_hours').notNull(),
-    overtimeReason: text('overtime_reason').notNull(),
 }, (t) => [
     check('chk_overtime_time',
         sql`${t.overtimeEndTime} > ${t.overtimeStartTime}`
     ),
+    index('ix_overtime_requests_requester').on(t.requesterId),
+    index('ix_overtime_requests_status').on(t.status),
     index('ix_overtime_requests_date').on(t.overtimeDate),
 ])
 
 export const leaveRequests = pgTable('leave_requests', {
-    requestId: uuid('request_id')
-        .primaryKey()
-        .references(() => requests.id, { onDelete: 'cascade' }),
+    id: uuid('id').primaryKey().defaultRandom(),
+    requesterId: uuid('requester_id')
+        .references(() => employees.id, { onDelete: 'restrict' })
+        .notNull(),
+    status: requestStatusEnum('status').notNull().default('PENDING'),
     leaveType: leaveTypeEnum('leave_type').notNull(),
     leaveStartDate: date('leave_start_date').notNull(),
     leaveEndDate: date('leave_end_date').notNull(),
     leaveDays: integer('leave_days').notNull(),
     leaveReason: text('leave_reason').notNull(),
+    notes: text('notes'),
+    attachmentUrl: varchar('attachment_url', { length: 500 }),
+    attachmentCid: varchar('attachment_cid', { length: 100 }),
+    attachmentName: varchar('attachment_name', { length: 255 }),
+    attachmentMimeType: varchar('attachment_mime_type', { length: 120 }),
+    attachmentSize: integer('attachment_size'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow(),
 }, (t) => [
     check('chk_leave_dates',
         sql`${t.leaveEndDate} >= ${t.leaveStartDate}`
     ),
+    index('ix_leave_requests_requester').on(t.requesterId),
+    index('ix_leave_requests_status').on(t.status),
     index('ix_leave_requests_type').on(t.leaveType),
 ])
 
@@ -187,9 +188,8 @@ export const leaveRequests = pgTable('leave_requests', {
 ================================ */
 export const approvals = pgTable('approvals', {
     id: uuid('id').primaryKey().defaultRandom(),
-    requestId: uuid('request_id')
-        .references(() => requests.id, { onDelete: 'cascade' })
-        .notNull(),
+    requestType: requestTypeEnum('request_type').notNull(),
+    requestId: uuid('request_id').notNull(),
     approverId: uuid('approver_id')
         .references(() => employees.id, { onDelete: 'restrict' })
         .notNull(),
@@ -200,9 +200,9 @@ export const approvals = pgTable('approvals', {
     decidedAt: timestamp('decided_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow(),
 }, (t) => [
-    index('ix_approvals_request').on(t.requestId),
+    index('ix_approvals_request').on(t.requestType, t.requestId),
     // exactly one row per stage per request
-    uniqueIndex('ux_approvals_request_stage').on(t.requestId, t.stage),
+    uniqueIndex('ux_approvals_request_stage').on(t.requestType, t.requestId, t.stage),
     // optional: block same approver twice in same stage for same request
-    uniqueIndex('ux_approvals_request_approver_stage').on(t.requestId, t.approverId, t.stage),
+    uniqueIndex('ux_approvals_request_approver_stage').on(t.requestType, t.requestId, t.approverId, t.stage),
 ])

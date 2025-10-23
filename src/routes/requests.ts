@@ -10,23 +10,19 @@ import {
   approvals,
   employees,
   employeeLevelEnum,
+  leaveRequests,
   leaveTypeEnum,
+  overtimeRequests,
   requestStatusEnum,
   requestTypeEnum,
-  requests,
-  overtimeRequests,
-  leaveRequests,
 } from '../db/schema'
 
-type RequestRow = InferSelectModel<typeof requests>
 type OvertimeRequestRow = InferSelectModel<typeof overtimeRequests>
 type LeaveRequestRow = InferSelectModel<typeof leaveRequests>
 type ApprovalRow = InferSelectModel<typeof approvals>
-type JoinedRequestRow = {
-  request: RequestRow
-  overtime: OvertimeRequestRow | null
-  leave: LeaveRequestRow | null
-}
+type RequestRecord =
+  | { type: 'OVERTIME'; value: OvertimeRequestRow }
+  | { type: 'LEAVE'; value: LeaveRequestRow }
 
 const RequestType = z.enum(requestTypeEnum.enumValues)
 const RequestStatus = z.enum(requestStatusEnum.enumValues)
@@ -62,9 +58,12 @@ const RequestResponse = z
   })
   .openapi('Request')
 
+type RequestResponseType = z.infer<typeof RequestResponse>
+
 const ApprovalResponse = z.object({
   id: z.string().uuid(),
   requestId: z.string().uuid(),
+  requestType: RequestType,
   approverId: z.string().uuid(),
   approverLevel: EmployeeLevel,
   stage: z.number().int(),
@@ -165,56 +164,83 @@ const asTimeString = (value: string | null | undefined) => {
   return value.slice(0, 5)
 }
 
-const baseRequestSelection = {
-  request: requests,
-  overtime: overtimeRequests,
-  leave: leaveRequests,
-} as const
+const mapOvertimeRow = (row: OvertimeRequestRow): RequestResponseType => ({
+  id: row.id,
+  requesterId: row.requesterId,
+  type: 'OVERTIME' as const,
+  status: row.status,
+  overtimeDate: asDateString(row.overtimeDate),
+  overtimeStartTime: asTimeString(row.overtimeStartTime),
+  overtimeEndTime: asTimeString(row.overtimeEndTime),
+  overtimeHours: row.overtimeHours,
+  overtimeReason: row.overtimeReason,
+  leaveType: null,
+  leaveStartDate: null,
+  leaveEndDate: null,
+  leaveDays: null,
+  leaveReason: null,
+  notes: row.notes ?? null,
+  attachmentUrl: row.attachmentUrl ?? null,
+  attachmentCid: row.attachmentCid ?? null,
+  attachmentName: row.attachmentName ?? null,
+  attachmentMimeType: row.attachmentMimeType ?? null,
+  attachmentSize: row.attachmentSize ?? null,
+  createdAt: asDateTimeString(row.createdAt),
+  updatedAt: asDateTimeString(row.updatedAt),
+})
 
-const buildRequestQuery = () =>
-  db
-    .select(baseRequestSelection)
-    .from(requests)
-    .leftJoin(overtimeRequests, eq(overtimeRequests.requestId, requests.id))
-    .leftJoin(leaveRequests, eq(leaveRequests.requestId, requests.id))
+const mapLeaveRow = (row: LeaveRequestRow): RequestResponseType => ({
+  id: row.id,
+  requesterId: row.requesterId,
+  type: 'LEAVE' as const,
+  status: row.status,
+  overtimeDate: null,
+  overtimeStartTime: null,
+  overtimeEndTime: null,
+  overtimeHours: null,
+  overtimeReason: null,
+  leaveType: row.leaveType,
+  leaveStartDate: asDateString(row.leaveStartDate),
+  leaveEndDate: asDateString(row.leaveEndDate),
+  leaveDays: row.leaveDays,
+  leaveReason: row.leaveReason,
+  notes: row.notes ?? null,
+  attachmentUrl: row.attachmentUrl ?? null,
+  attachmentCid: row.attachmentCid ?? null,
+  attachmentName: row.attachmentName ?? null,
+  attachmentMimeType: row.attachmentMimeType ?? null,
+  attachmentSize: row.attachmentSize ?? null,
+  createdAt: asDateTimeString(row.createdAt),
+  updatedAt: asDateTimeString(row.updatedAt),
+})
 
-const fetchRequestById = async (id: string) => {
-  const [row] = await buildRequestQuery().where(eq(requests.id, id))
+const mapRequestRecord = (record: RequestRecord): RequestResponseType =>
+  record.type === 'OVERTIME' ? mapOvertimeRow(record.value) : mapLeaveRow(record.value)
+
+const fetchOvertimeById = async (id: string) => {
+  const [row] = await db.select().from(overtimeRequests).where(eq(overtimeRequests.id, id))
   return row ?? null
 }
 
-const mapRequest = (row: JoinedRequestRow) => {
-  const { request, overtime, leave } = row
+const fetchLeaveById = async (id: string) => {
+  const [row] = await db.select().from(leaveRequests).where(eq(leaveRequests.id, id))
+  return row ?? null
+}
 
-  return {
-    id: request.id,
-    requesterId: request.requesterId,
-    type: request.type,
-    status: request.status,
-    overtimeDate: asDateString(overtime?.overtimeDate),
-    overtimeStartTime: asTimeString(overtime?.overtimeStartTime),
-    overtimeEndTime: asTimeString(overtime?.overtimeEndTime),
-    overtimeHours: overtime?.overtimeHours ?? null,
-    overtimeReason: overtime?.overtimeReason ?? null,
-    leaveType: leave?.leaveType ?? null,
-    leaveStartDate: asDateString(leave?.leaveStartDate),
-    leaveEndDate: asDateString(leave?.leaveEndDate),
-    leaveDays: leave?.leaveDays ?? null,
-    leaveReason: leave?.leaveReason ?? null,
-    notes: request.notes,
-    attachmentUrl: request.attachmentUrl,
-    attachmentCid: request.attachmentCid,
-    attachmentName: request.attachmentName,
-    attachmentMimeType: request.attachmentMimeType,
-    attachmentSize: request.attachmentSize,
-    createdAt: asDateTimeString(request.createdAt),
-    updatedAt: asDateTimeString(request.updatedAt),
-  }
+const fetchRequestRecordById = async (id: string): Promise<RequestRecord | null> => {
+  const overtime = await fetchOvertimeById(id)
+  if (overtime) return { type: 'OVERTIME', value: overtime }
+
+  const leave = await fetchLeaveById(id)
+  if (leave) return { type: 'LEAVE', value: leave }
+
+  return null
 }
 
 const mapApproval = (row: ApprovalRow) => ({
   id: row.id,
   requestId: row.requestId,
+  requestType: row.requestType,
   approverId: row.approverId,
   approverLevel: row.approverLevel,
   stage: row.stage,
@@ -243,17 +269,23 @@ export function registerRequestRoutes(app: OpenAPIHono) {
     },
     async (c) => {
       const { type, status } = c.req.valid('query')
+      const results: RequestResponseType[] = []
 
-      const baseQuery = buildRequestQuery()
+      if (!type || type === 'OVERTIME') {
+        const overtimeList = status
+          ? await db.select().from(overtimeRequests).where(eq(overtimeRequests.status, status))
+          : await db.select().from(overtimeRequests)
+        results.push(...overtimeList.map((row) => mapOvertimeRow(row)))
+      }
 
-      const rows = type && status
-        ? await baseQuery.where(and(eq(requests.type, type), eq(requests.status, status)))
-        : type
-        ? await baseQuery.where(eq(requests.type, type))
-        : status
-        ? await baseQuery.where(eq(requests.status, status))
-        : await baseQuery
-      return c.json(rows.map(mapRequest))
+      if (!type || type === 'LEAVE') {
+        const leaveList = status
+          ? await db.select().from(leaveRequests).where(eq(leaveRequests.status, status))
+          : await db.select().from(leaveRequests)
+        results.push(...leaveList.map((row) => mapLeaveRow(row)))
+      }
+
+      return c.json(results)
     },
   )
 
@@ -281,15 +313,59 @@ export function registerRequestRoutes(app: OpenAPIHono) {
       if (!requester) return c.json({ error: 'Requester not found' }, 404)
 
       const created = await db.transaction(async (tx) => {
-        const [requestRow] = await tx
-          .insert(requests)
+        if (payload.type === 'OVERTIME') {
+          const [row] = await tx
+            .insert(overtimeRequests)
+            .values({
+              id: randomUUID(),
+              requesterId: payload.requesterId,
+              status: 'PENDING',
+              overtimeDate: toDate(payload.overtimeDate),
+              overtimeStartTime: toTime(payload.overtimeStartTime),
+              overtimeEndTime: toTime(payload.overtimeEndTime),
+              overtimeHours: payload.overtimeHours,
+              overtimeReason: payload.overtimeReason,
+              notes: payload.notes ?? null,
+              attachmentUrl: payload.attachmentUrl ?? null,
+              attachmentCid: payload.attachmentCid ?? null,
+              attachmentName: payload.attachmentName ?? null,
+              attachmentMimeType: payload.attachmentMimeType ?? null,
+              attachmentSize: payload.attachmentSize ?? null,
+            })
+            .returning()
+
+          if (payload.approvals && payload.approvals.length > 0) {
+            await tx.insert(approvals).values(
+              payload.approvals.map((appr) => ({
+                id: randomUUID(),
+                requestType: 'OVERTIME' as const,
+                requestId: row.id,
+                approverId: appr.approverId,
+                approverLevel: appr.approverLevel,
+                stage: appr.stage,
+                status: appr.status ?? 'PENDING',
+                comments: null,
+                decidedAt: null,
+              })),
+            )
+          }
+
+          return { type: 'OVERTIME', value: row } satisfies RequestRecord
+        }
+
+        const [row] = await tx
+          .insert(leaveRequests)
           .values({
             id: randomUUID(),
             requesterId: payload.requesterId,
-            type: payload.type,
             status: 'PENDING',
+            leaveType: payload.leaveType,
+            leaveStartDate: toDate(payload.leaveStartDate),
+            leaveEndDate: toDate(payload.leaveEndDate),
+            leaveDays: payload.leaveDays,
+            leaveReason: payload.leaveReason,
             notes: payload.notes ?? null,
-            attachmentUrl: payload.attachmentUrl,
+            attachmentUrl: payload.attachmentUrl ?? null,
             attachmentCid: payload.attachmentCid ?? null,
             attachmentName: payload.attachmentName ?? null,
             attachmentMimeType: payload.attachmentMimeType ?? null,
@@ -297,31 +373,12 @@ export function registerRequestRoutes(app: OpenAPIHono) {
           })
           .returning()
 
-        if (payload.type === 'OVERTIME') {
-          await tx.insert(overtimeRequests).values({
-            requestId: requestRow.id,
-            overtimeDate: toDate(payload.overtimeDate),
-            overtimeStartTime: toTime(payload.overtimeStartTime),
-            overtimeEndTime: toTime(payload.overtimeEndTime),
-            overtimeHours: payload.overtimeHours,
-            overtimeReason: payload.overtimeReason,
-          })
-        } else {
-          await tx.insert(leaveRequests).values({
-            requestId: requestRow.id,
-            leaveType: payload.leaveType,
-            leaveStartDate: toDate(payload.leaveStartDate),
-            leaveEndDate: toDate(payload.leaveEndDate),
-            leaveDays: payload.leaveDays,
-            leaveReason: payload.leaveReason,
-          })
-        }
-
         if (payload.approvals && payload.approvals.length > 0) {
           await tx.insert(approvals).values(
             payload.approvals.map((appr) => ({
               id: randomUUID(),
-              requestId: requestRow.id,
+              requestType: 'LEAVE' as const,
+              requestId: row.id,
               approverId: appr.approverId,
               approverLevel: appr.approverLevel,
               stage: appr.stage,
@@ -332,13 +389,10 @@ export function registerRequestRoutes(app: OpenAPIHono) {
           )
         }
 
-        return requestRow
+        return { type: 'LEAVE', value: row } satisfies RequestRecord
       })
 
-      const joined = await fetchRequestById(created.id)
-      if (!joined) return c.json({ error: 'Failed to load created request' }, 500)
-
-      return c.json(mapRequest(joined), 201)
+      return c.json(mapRequestRecord(created), 201)
     },
   )
 
@@ -356,9 +410,9 @@ export function registerRequestRoutes(app: OpenAPIHono) {
     },
     async (c) => {
       const { id } = c.req.valid('param')
-      const row = await fetchRequestById(id)
-      if (!row) return c.json({ error: 'Request not found' }, 404)
-      return c.json(mapRequest(row))
+      const record = await fetchRequestRecordById(id)
+      if (!record) return c.json({ error: 'Request not found' }, 404)
+      return c.json(mapRequestRecord(record))
     },
   )
 
@@ -385,18 +439,28 @@ export function registerRequestRoutes(app: OpenAPIHono) {
       const entries = Object.entries(payload).filter(([, value]) => value !== undefined)
       if (!entries.length) return c.json({ error: 'No fields provided' }, 400)
 
-      const [updated] = await db
-        .update(requests)
-        .set(Object.fromEntries(entries))
-        .where(eq(requests.id, id))
+      const updateData = {
+        ...Object.fromEntries(entries),
+        updatedAt: new Date(),
+      }
+
+      const [updatedOvertime] = await db
+        .update(overtimeRequests)
+        .set(updateData)
+        .where(eq(overtimeRequests.id, id))
         .returning()
 
-      if (!updated) return c.json({ error: 'Request not found' }, 404)
+      if (updatedOvertime) return c.json(mapOvertimeRow(updatedOvertime))
 
-      const joined = await fetchRequestById(updated.id)
-      if (!joined) return c.json({ error: 'Request not found' }, 404)
+      const [updatedLeave] = await db
+        .update(leaveRequests)
+        .set(updateData)
+        .where(eq(leaveRequests.id, id))
+        .returning()
 
-      return c.json(mapRequest(joined))
+      if (!updatedLeave) return c.json({ error: 'Request not found' }, 404)
+
+      return c.json(mapLeaveRow(updatedLeave))
     },
   )
 
@@ -417,13 +481,13 @@ export function registerRequestRoutes(app: OpenAPIHono) {
     },
     async (c) => {
       const { id } = c.req.valid('param')
-      const [requestRow] = await db.select().from(requests).where(eq(requests.id, id))
-      if (!requestRow) return c.json({ error: 'Request not found' }, 404)
+      const record = await fetchRequestRecordById(id)
+      if (!record) return c.json({ error: 'Request not found' }, 404)
 
       const rows = await db
         .select()
         .from(approvals)
-        .where(eq(approvals.requestId, id))
+        .where(and(eq(approvals.requestType, record.type), eq(approvals.requestId, id)))
         .orderBy(approvals.stage)
 
       return c.json(rows.map(mapApproval))
@@ -449,8 +513,8 @@ export function registerRequestRoutes(app: OpenAPIHono) {
       const { id } = c.req.valid('param')
       const payload = ApprovalCreate.parse(await c.req.json())
 
-      const [requestRow] = await db.select().from(requests).where(eq(requests.id, id))
-      if (!requestRow) return c.json({ error: 'Request not found' }, 404)
+      const record = await fetchRequestRecordById(id)
+      if (!record) return c.json({ error: 'Request not found' }, 404)
 
       const [approver] = await db
         .select({ id: employees.id })
@@ -462,6 +526,7 @@ export function registerRequestRoutes(app: OpenAPIHono) {
         .insert(approvals)
         .values({
           id: randomUUID(),
+          requestType: record.type,
           requestId: id,
           approverId: payload.approverId,
           approverLevel: payload.approverLevel,

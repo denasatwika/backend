@@ -13,10 +13,8 @@ import {
   leaveRequests,
   leaveTypeEnum,
   requestStatusEnum,
-  requests,
 } from '../db/schema'
 
-type RequestRow = InferSelectModel<typeof requests>
 type LeaveRow = InferSelectModel<typeof leaveRequests>
 
 const LeaveType = z.enum(leaveTypeEnum.enumValues)
@@ -80,10 +78,7 @@ const LeaveResponse = z
   })
   .openapi('LeaveRequest')
 
-type JoinedLeaveRow = {
-  request: RequestRow
-  leave: LeaveRow
-}
+type LeaveResponseType = z.infer<typeof LeaveResponse>
 
 const toDate = (value: string) => value
 
@@ -99,44 +94,35 @@ const asDateTimeString = (value: Date | string | null | undefined) => {
   return value
 }
 
-const buildLeaveQuery = () =>
-  db
-    .select({
-      request: requests,
-      leave: leaveRequests,
-    })
-    .from(leaveRequests)
-    .innerJoin(requests, eq(leaveRequests.requestId, requests.id))
+const mapLeaveRow = (row: LeaveRow): LeaveResponseType => ({
+  id: row.id,
+  requesterId: row.requesterId,
+  type: 'LEAVE' as const,
+  status: row.status,
+  leaveType: row.leaveType,
+  leaveStartDate: asDateString(row.leaveStartDate)!,
+  leaveEndDate: asDateString(row.leaveEndDate)!,
+  leaveDays: row.leaveDays,
+  leaveReason: row.leaveReason,
+  notes: row.notes ?? null,
+  attachmentUrl: row.attachmentUrl ?? null,
+  attachmentCid: row.attachmentCid ?? null,
+  attachmentName: row.attachmentName ?? null,
+  attachmentMimeType: row.attachmentMimeType ?? null,
+  attachmentSize: row.attachmentSize ?? null,
+  createdAt: asDateTimeString(row.createdAt),
+  updatedAt: asDateTimeString(row.updatedAt),
+})
 
 const fetchLeaveRequestById = async (id: string) => {
-  const [row] = await buildLeaveQuery().where(and(eq(requests.id, id), eq(requests.type, 'LEAVE')))
+  const [row] = await db.select().from(leaveRequests).where(eq(leaveRequests.id, id))
   return row ?? null
 }
 
 const fetchLeaveRequestByUserId = async (userId: string) => {
-  const [row] = await buildLeaveQuery().where(and(eq(requests.requesterId, userId), eq(requests.type, 'LEAVE')))
+  const [row] = await db.select().from(leaveRequests).where(eq(leaveRequests.requesterId, userId))
   return row ?? null
 }
-
-const mapLeaveRequest = (row: JoinedLeaveRow) => ({
-  id: row.request.id,
-  requesterId: row.request.requesterId,
-  type: 'LEAVE' as const,
-  status: row.request.status,
-  leaveType: row.leave.leaveType,
-  leaveStartDate: asDateString(row.leave.leaveStartDate)!,
-  leaveEndDate: asDateString(row.leave.leaveEndDate)!,
-  leaveDays: row.leave.leaveDays,
-  leaveReason: row.leave.leaveReason,
-  notes: row.request.notes,
-  attachmentUrl: row.request.attachmentUrl,
-  attachmentCid: row.request.attachmentCid,
-  attachmentName: row.request.attachmentName,
-  attachmentMimeType: row.request.attachmentMimeType,
-  attachmentSize: row.request.attachmentSize,
-  createdAt: asDateTimeString(row.request.createdAt),
-  updatedAt: asDateTimeString(row.request.updatedAt),
-})
 
 export function registerLeaveRequestRoutes(app: OpenAPIHono) {
   // Lists leave requests with filters for type, status, or requester.
@@ -158,20 +144,16 @@ export function registerLeaveRequestRoutes(app: OpenAPIHono) {
     async (c) => {
       const { status, leaveType, requesterId } = c.req.valid('query')
 
-      const conditions: SQL<unknown>[] = [eq(requests.type, 'LEAVE')]
-      if (status) {
-        conditions.push(eq(requests.status, status))
-      }
-      if (leaveType) {
-        conditions.push(eq(leaveRequests.leaveType, leaveType))
-      }
-      if (requesterId) {
-        conditions.push(eq(requests.requesterId, requesterId))
-      }
+      const conditions: SQL<unknown>[] = []
+      if (status) conditions.push(eq(leaveRequests.status, status))
+      if (leaveType) conditions.push(eq(leaveRequests.leaveType, leaveType))
+      if (requesterId) conditions.push(eq(leaveRequests.requesterId, requesterId))
 
-      const predicate = conditions.length > 1 ? and(...conditions) : conditions[0]
-      const rows = await buildLeaveQuery().where(predicate)
-      return c.json(rows.map(mapLeaveRequest))
+      const rows =
+        conditions.length === 0
+          ? await db.select().from(leaveRequests)
+          : await db.select().from(leaveRequests).where(and(...conditions))
+      return c.json(rows.map(mapLeaveRow))
     },
   )
 
@@ -199,15 +181,19 @@ export function registerLeaveRequestRoutes(app: OpenAPIHono) {
       if (!requester) return c.json({ error: 'Requester not found' }, 404)
 
       const created = await db.transaction(async (tx) => {
-        const [requestRow] = await tx
-          .insert(requests)
+        const [row] = await tx
+          .insert(leaveRequests)
           .values({
             id: randomUUID(),
             requesterId: payload.requesterId,
-            type: 'LEAVE',
             status: 'PENDING',
+            leaveType: payload.leaveType,
+            leaveStartDate: toDate(payload.leaveStartDate),
+            leaveEndDate: toDate(payload.leaveEndDate),
+            leaveDays: payload.leaveDays,
+            leaveReason: payload.leaveReason,
             notes: payload.notes ?? null,
-            attachmentUrl: payload.attachmentUrl,
+            attachmentUrl: payload.attachmentUrl ?? null,
             attachmentCid: payload.attachmentCid ?? null,
             attachmentName: payload.attachmentName ?? null,
             attachmentMimeType: payload.attachmentMimeType ?? null,
@@ -215,20 +201,12 @@ export function registerLeaveRequestRoutes(app: OpenAPIHono) {
           })
           .returning()
 
-        await tx.insert(leaveRequests).values({
-          requestId: requestRow.id,
-          leaveType: payload.leaveType,
-          leaveStartDate: toDate(payload.leaveStartDate),
-          leaveEndDate: toDate(payload.leaveEndDate),
-          leaveDays: payload.leaveDays,
-          leaveReason: payload.leaveReason,
-        })
-
         if (payload.approvals && payload.approvals.length > 0) {
           await tx.insert(approvals).values(
             payload.approvals.map((appr) => ({
               id: randomUUID(),
-              requestId: requestRow.id,
+              requestType: 'LEAVE' as const,
+              requestId: row.id,
               approverId: appr.approverId,
               approverLevel: appr.approverLevel,
               stage: appr.stage,
@@ -239,13 +217,10 @@ export function registerLeaveRequestRoutes(app: OpenAPIHono) {
           )
         }
 
-        return requestRow
+        return row
       })
 
-      const row = await fetchLeaveRequestById(created.id)
-      if (!row) return c.json({ error: 'Failed to load created request' }, 500)
-
-      return c.json(mapLeaveRequest(row), 201)
+      return c.json(mapLeaveRow(created), 201)
     },
   )
 
@@ -265,7 +240,7 @@ export function registerLeaveRequestRoutes(app: OpenAPIHono) {
       const { id } = c.req.valid('param')
       const row = await fetchLeaveRequestById(id)
       if (!row) return c.json({ error: 'Leave request not found' }, 404)
-      return c.json(mapLeaveRequest(row))
+      return c.json(mapLeaveRow(row))
     },
   )
 
@@ -285,7 +260,7 @@ export function registerLeaveRequestRoutes(app: OpenAPIHono) {
       const { userId } = c.req.valid('param')
       const row = await fetchLeaveRequestByUserId(userId)
       if (!row) return c.json({ error: 'This User does not have any Leave Request' }, 404)
-      return c.json(mapLeaveRequest(row))
+      return c.json(mapLeaveRow(row))
     },
   )
 }
