@@ -60,7 +60,7 @@ Backend service for managing employee wallets, authentication with Ethereum sign
    bun run dev
    ```
    The API listens on `http://localhost:8787` by default.
-   To see the documentations, go to 'http://localhost:8787/docs'.
+   To see the documentations, go to `http://localhost:8787/docs`.
 
 ### Available Scripts
 - `bun run dev` – start Hono with hot reload.
