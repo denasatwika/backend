@@ -116,11 +116,6 @@ export async function seedRequestsAndApprovals() {
       overtimeHours: row.overtimeHours,
       overtimeReason: row.overtimeReason,
       notes: row.notes ?? null,
-      attachmentUrl: null,
-      attachmentCid: null,
-      attachmentName: null,
-      attachmentMimeType: null,
-      attachmentSize: null,
       createdAt: new Date(),
       updatedAt: new Date(),
     })
@@ -142,11 +137,6 @@ export async function seedRequestsAndApprovals() {
       leaveDays: row.leaveDays,
       leaveReason: row.leaveReason,
       notes: row.notes ?? null,
-      attachmentUrl: null,
-      attachmentCid: null,
-      attachmentName: null,
-      attachmentMimeType: null,
-      attachmentSize: null,
       createdAt: new Date(),
       updatedAt: new Date(),
     })

@@ -1,5 +1,5 @@
 {
-  "id": "284e7e87-8952-4b09-a7c0-8f0d507e42fd",
+  "id": "e31f7f09-fae7-462e-b363-0e0e74d647e9",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -14,6 +14,13 @@
           "primaryKey": true,
           "notNull": true,
           "default": "gen_random_uuid()"
+        },
+        "request_type": {
+          "name": "request_type",
+          "type": "request_type",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
         },
         "request_id": {
           "name": "request_id",
@@ -73,6 +80,12 @@
           "name": "ix_approvals_request",
           "columns": [
             {
+              "expression": "request_type",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
               "expression": "request_id",
               "isExpression": false,
               "asc": true,
@@ -87,6 +100,12 @@
         "ux_approvals_request_stage": {
           "name": "ux_approvals_request_stage",
           "columns": [
+            {
+              "expression": "request_type",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
             {
               "expression": "request_id",
               "isExpression": false,
@@ -108,6 +127,12 @@
         "ux_approvals_request_approver_stage": {
           "name": "ux_approvals_request_approver_stage",
           "columns": [
+            {
+              "expression": "request_type",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
             {
               "expression": "request_id",
               "isExpression": false,
@@ -134,19 +159,6 @@
         }
       },
       "foreignKeys": {
-        "approvals_request_id_requests_id_fk": {
-          "name": "approvals_request_id_requests_id_fk",
-          "tableFrom": "approvals",
-          "tableTo": "requests",
-          "columnsFrom": [
-            "request_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
         "approvals_approver_id_employees_id_fk": {
           "name": "approvals_approver_id_employees_id_fk",
           "tableFrom": "approvals",
@@ -410,8 +422,8 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.requests": {
-      "name": "requests",
+    "public.leave_requests": {
+      "name": "leave_requests",
       "schema": "",
       "columns": {
         "id": {
@@ -427,13 +439,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "type": {
-          "name": "type",
-          "type": "request_type",
-          "typeSchema": "public",
-          "primaryKey": false,
-          "notNull": true
-        },
         "status": {
           "name": "status",
           "type": "request_status",
@@ -442,76 +447,40 @@
           "notNull": true,
           "default": "'PENDING'"
         },
-        "overtime_date": {
-          "name": "overtime_date",
-          "type": "date",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "overtime_start_time": {
-          "name": "overtime_start_time",
-          "type": "time",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "overtime_end_time": {
-          "name": "overtime_end_time",
-          "type": "time",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "overtime_hours": {
-          "name": "overtime_hours",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "overtime_reason": {
-          "name": "overtime_reason",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "leave_type": {
           "name": "leave_type",
           "type": "leave_type",
           "typeSchema": "public",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
         "leave_start_date": {
           "name": "leave_start_date",
           "type": "date",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
         "leave_end_date": {
           "name": "leave_end_date",
           "type": "date",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
         "leave_days": {
           "name": "leave_days",
           "type": "integer",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
         "leave_reason": {
           "name": "leave_reason",
           "type": "text",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
         "notes": {
           "name": "notes",
           "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "attachment_url": {
-          "name": "attachment_url",
-          "type": "varchar(500)",
           "primaryKey": false,
           "notNull": false
         },
@@ -531,8 +500,8 @@
         }
       },
       "indexes": {
-        "ix_requests_requester": {
-          "name": "ix_requests_requester",
+        "ix_leave_requests_requester": {
+          "name": "ix_leave_requests_requester",
           "columns": [
             {
               "expression": "requester_id",
@@ -546,11 +515,26 @@
           "method": "btree",
           "with": {}
         },
-        "ix_requests_type": {
-          "name": "ix_requests_type",
+        "ix_leave_requests_status": {
+          "name": "ix_leave_requests_status",
           "columns": [
             {
-              "expression": "type",
+              "expression": "status",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "ix_leave_requests_type": {
+          "name": "ix_leave_requests_type",
+          "columns": [
+            {
+              "expression": "leave_type",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -563,9 +547,158 @@
         }
       },
       "foreignKeys": {
-        "requests_requester_id_employees_id_fk": {
-          "name": "requests_requester_id_employees_id_fk",
-          "tableFrom": "requests",
+        "leave_requests_requester_id_employees_id_fk": {
+          "name": "leave_requests_requester_id_employees_id_fk",
+          "tableFrom": "leave_requests",
+          "tableTo": "employees",
+          "columnsFrom": [
+            "requester_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "chk_leave_dates": {
+          "name": "chk_leave_dates",
+          "value": "\"leave_requests\".\"leave_end_date\" >= \"leave_requests\".\"leave_start_date\""
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.overtime_requests": {
+      "name": "overtime_requests",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "requester_id": {
+          "name": "requester_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "request_status",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'PENDING'"
+        },
+        "overtime_date": {
+          "name": "overtime_date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "overtime_start_time": {
+          "name": "overtime_start_time",
+          "type": "time",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "overtime_end_time": {
+          "name": "overtime_end_time",
+          "type": "time",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "overtime_hours": {
+          "name": "overtime_hours",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "overtime_reason": {
+          "name": "overtime_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "notes": {
+          "name": "notes",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "ix_overtime_requests_requester": {
+          "name": "ix_overtime_requests_requester",
+          "columns": [
+            {
+              "expression": "requester_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "ix_overtime_requests_status": {
+          "name": "ix_overtime_requests_status",
+          "columns": [
+            {
+              "expression": "status",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "ix_overtime_requests_date": {
+          "name": "ix_overtime_requests_date",
+          "columns": [
+            {
+              "expression": "overtime_date",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "overtime_requests_requester_id_employees_id_fk": {
+          "name": "overtime_requests_requester_id_employees_id_fk",
+          "tableFrom": "overtime_requests",
           "tableTo": "employees",
           "columnsFrom": [
             "requester_id"
@@ -583,13 +716,149 @@
       "checkConstraints": {
         "chk_overtime_time": {
           "name": "chk_overtime_time",
-          "value": "(\"requests\".\"overtime_start_time\" IS NULL OR \"requests\".\"overtime_end_time\" IS NULL)\n        OR (\"requests\".\"overtime_end_time\" > \"requests\".\"overtime_start_time\")"
-        },
-        "chk_leave_dates": {
-          "name": "chk_leave_dates",
-          "value": "(\"requests\".\"leave_start_date\" IS NULL OR \"requests\".\"leave_end_date\" IS NULL)\n        OR (\"requests\".\"leave_end_date\" >= \"requests\".\"leave_start_date\")"
+          "value": "\"overtime_requests\".\"overtime_end_time\" > \"overtime_requests\".\"overtime_start_time\""
         }
       },
+      "isRLSEnabled": false
+    },
+    "public.request_attachments": {
+      "name": "request_attachments",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "request_type": {
+          "name": "request_type",
+          "type": "request_type",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "request_id": {
+          "name": "request_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "uploader_id": {
+          "name": "uploader_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "cid": {
+          "name": "cid",
+          "type": "varchar(100)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "url": {
+          "name": "url",
+          "type": "varchar(500)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "varchar(255)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "mime_type": {
+          "name": "mime_type",
+          "type": "varchar(120)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "size": {
+          "name": "size",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "linked_at": {
+          "name": "linked_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "ix_request_attachments_request": {
+          "name": "ix_request_attachments_request",
+          "columns": [
+            {
+              "expression": "request_type",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "request_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "ix_request_attachments_uploader": {
+          "name": "ix_request_attachments_uploader",
+          "columns": [
+            {
+              "expression": "uploader_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "request_attachments_uploader_id_employees_id_fk": {
+          "name": "request_attachments_uploader_id_employees_id_fk",
+          "tableFrom": "request_attachments",
+          "tableTo": "employees",
+          "columnsFrom": [
+            "uploader_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.user_sessions": {
@@ -885,12 +1154,9 @@
       "name": "leave_type",
       "schema": "public",
       "values": [
-        "ANNUAL",
-        "SICK",
-        "UNPAID",
-        "EMERGENCY",
-        "MATERNITY",
-        "PATERNITY"
+        "Sakit",
+        "Izin",
+        "Cuti"
       ]
     },
     "public.request_status": {

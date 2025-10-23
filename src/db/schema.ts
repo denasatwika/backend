@@ -137,13 +137,8 @@ export const overtimeRequests = pgTable('overtime_requests', {
     overtimeStartTime: time('overtime_start_time').notNull(), // HH:MM:ss
     overtimeEndTime: time('overtime_end_time').notNull(),
     overtimeHours: integer('overtime_hours').notNull(),
-    overtimeReason: text('overtime_reason').notNull(),
-    notes: text('notes'),
-    attachmentUrl: varchar('attachment_url', { length: 500 }),
-    attachmentCid: varchar('attachment_cid', { length: 100 }),
-    attachmentName: varchar('attachment_name', { length: 255 }),
-    attachmentMimeType: varchar('attachment_mime_type', { length: 120 }),
-    attachmentSize: integer('attachment_size'),
+   overtimeReason: text('overtime_reason').notNull(),
+   notes: text('notes'),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow(),
 }, (t) => [
@@ -167,11 +162,6 @@ export const leaveRequests = pgTable('leave_requests', {
     leaveDays: integer('leave_days').notNull(),
     leaveReason: text('leave_reason').notNull(),
     notes: text('notes'),
-    attachmentUrl: varchar('attachment_url', { length: 500 }),
-    attachmentCid: varchar('attachment_cid', { length: 100 }),
-    attachmentName: varchar('attachment_name', { length: 255 }),
-    attachmentMimeType: varchar('attachment_mime_type', { length: 120 }),
-    attachmentSize: integer('attachment_size'),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow(),
 }, (t) => [
@@ -205,4 +195,27 @@ export const approvals = pgTable('approvals', {
     uniqueIndex('ux_approvals_request_stage').on(t.requestType, t.requestId, t.stage),
     // optional: block same approver twice in same stage for same request
     uniqueIndex('ux_approvals_request_approver_stage').on(t.requestType, t.requestId, t.approverId, t.stage),
+])
+
+/* ================================
+   📎 REQUEST ATTACHMENTS
+================================ */
+export const requestAttachments = pgTable('request_attachments', {
+    id: uuid('id').primaryKey().defaultRandom(),
+    requestType: requestTypeEnum('request_type'),
+    requestId: uuid('request_id'),
+    uploaderId: uuid('uploader_id')
+        .references(() => employees.id, { onDelete: 'restrict' })
+        .notNull(),
+    cid: varchar('cid', { length: 100 }).notNull(),
+    url: varchar('url', { length: 500 }).notNull(),
+    name: varchar('name', { length: 255 }).notNull(),
+    mimeType: varchar('mime_type', { length: 120 }).notNull(),
+    size: integer('size').notNull(),
+    linkedAt: timestamp('linked_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow(),
+}, (t) => [
+    index('ix_request_attachments_request').on(t.requestType, t.requestId),
+    index('ix_request_attachments_uploader').on(t.uploaderId),
 ])

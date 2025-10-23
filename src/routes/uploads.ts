@@ -2,7 +2,10 @@ import { OpenAPIHono } from '@hono/zod-openapi'
 import { z } from '@hono/zod-openapi'
 import { fileTypeFromBuffer } from 'file-type'
 
+import { db } from '../db/db'
+import { requestAttachments } from '../db/schema'
 import { uploadToPinata } from '../lib/pinata'
+import { RequestAttachmentResponse, mapAttachmentRow } from './attachment-utils'
 
 const ALLOWED_MIME = new Set([
   'application/pdf',
@@ -80,14 +83,6 @@ const resolveMimeType = async (bytes: Uint8Array, declared?: string | null, file
 
 const MAX_ATTACHMENT_BYTES = Number(Bun.env.MAX_ATTACHMENT_BYTES ?? 5 * 1024 * 1024)
 
-const UploadResponse = z.object({
-  cid: z.string(),
-  url: z.string().url(),
-  name: z.string(),
-  size: z.number().int(),
-  mimeType: z.string(),
-})
-
 const UploadFormSchema = z
   .object({
     file: z
@@ -97,6 +92,7 @@ const UploadFormSchema = z
         format: 'binary',
       })
       .describe('Supporting evidence attachment'),
+    uploaderId: z.string().uuid(),
   })
   .openapi('UploadAttachmentForm')
 
@@ -119,7 +115,7 @@ export function registerUploadRoutes(app: OpenAPIHono) {
       responses: {
         200: {
           description: 'File pinned to IPFS and available via gateway URL',
-          content: { 'application/json': { schema: UploadResponse } },
+          content: { 'application/json': { schema: RequestAttachmentResponse } },
         },
         400: { description: 'Validation error' },
         415: { description: 'Unsupported media type' },
@@ -127,14 +123,28 @@ export function registerUploadRoutes(app: OpenAPIHono) {
     },
     async (c) => {
       const form = await c.req.formData()
-      const formValue = form.get('file')
+      const fileValue = form.get('file')
+      const uploaderIdValue = form.get('uploaderId')
 
-      if (!(formValue instanceof Blob)) {
+      if (!(fileValue instanceof Blob)) {
         return c.json({ error: 'file is required' }, 400)
       }
+      if (typeof uploaderIdValue !== 'string') {
+        return c.json({ error: 'uploaderId is required' }, 400)
+      }
 
-      const filename = getBlobName(formValue)
-      const fileSize = formValue.size
+      const parsed = UploadFormSchema.safeParse({
+        file: fileValue,
+        uploaderId: uploaderIdValue,
+      })
+      if (!parsed.success) {
+        return c.json({ error: 'Invalid form payload' }, 400)
+      }
+
+      const { file, uploaderId } = parsed.data
+
+      const filename = getBlobName(file)
+      const fileSize = file.size
 
       if (!fileSize) {
         return c.json({ error: 'File is empty' }, 400)
@@ -144,10 +154,10 @@ export function registerUploadRoutes(app: OpenAPIHono) {
         return c.json({ error: 'File exceeds maximum size' }, 400)
       }
 
-      const buffer = await formValue.arrayBuffer()
+      const buffer = await file.arrayBuffer()
       const bytes = new Uint8Array(buffer)
 
-      const mimeType = await resolveMimeType(bytes, formValue.type, filename)
+      const mimeType = await resolveMimeType(bytes, file.type, filename)
       if (!mimeType) {
         return c.json({ error: 'Unsupported file type' }, 415)
       }
@@ -161,13 +171,19 @@ export function registerUploadRoutes(app: OpenAPIHono) {
         { directory: 'requests' },
       )
 
-      return c.json({
-        cid: uploadResult.cid,
-        url: uploadResult.gatewayUrl,
-        name: uploadResult.name,
-        size: fileSize,
-        mimeType,
-      })
+      const [created] = await db
+        .insert(requestAttachments)
+        .values({
+          uploaderId,
+          cid: uploadResult.cid,
+          url: uploadResult.gatewayUrl,
+          name: uploadResult.name,
+          mimeType,
+          size: fileSize,
+        })
+        .returning()
+
+      return c.json(mapAttachmentRow(created))
     },
   )
 }

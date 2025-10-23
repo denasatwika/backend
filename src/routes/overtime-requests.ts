@@ -13,6 +13,13 @@ import {
   overtimeRequests,
   requestStatusEnum,
 } from '../db/schema'
+import {
+  RequestAttachmentResponse,
+  fetchAttachmentsForRequests,
+  linkAttachments,
+  mapAttachmentRow,
+  type RequestAttachmentRow,
+} from './attachment-utils'
 
 type OvertimeRow = InferSelectModel<typeof overtimeRequests>
 
@@ -33,13 +40,7 @@ const ApprovalsSeed = z
   )
   .optional()
 
-const AttachmentMeta = z.object({
-  attachmentUrl: z.string().url(),
-  attachmentCid: z.string().optional(),
-  attachmentName: z.string().optional(),
-  attachmentMimeType: z.string().optional(),
-  attachmentSize: z.number().int().positive().optional(),
-})
+const AttachmentResponse = RequestAttachmentResponse
 
 const OvertimeCreate = z
   .object({
@@ -50,9 +51,9 @@ const OvertimeCreate = z
     overtimeHours: z.number().int().positive(),
     overtimeReason: z.string().max(2000),
     notes: z.string().max(2000).optional(),
+    attachmentIds: z.array(z.string().uuid()).max(5).optional(),
     approvals: ApprovalsSeed,
   })
-  .merge(AttachmentMeta)
   .openapi('OvertimeRequestCreate')
 
 const OvertimeResponse = z
@@ -67,11 +68,7 @@ const OvertimeResponse = z
     overtimeHours: z.number(),
     overtimeReason: z.string(),
     notes: z.string().nullable(),
-    attachmentUrl: z.string().nullable(),
-    attachmentCid: z.string().nullable(),
-    attachmentName: z.string().nullable(),
-    attachmentMimeType: z.string().nullable(),
-    attachmentSize: z.number().int().positive().nullable(),
+    attachments: AttachmentResponse.array(),
     createdAt: z.iso.datetime().nullable(),
     updatedAt: z.iso.datetime().nullable(),
   })
@@ -99,7 +96,9 @@ const asTimeString = (value: string | null | undefined) => {
   return value.slice(0, 5)
 }
 
-const mapOvertimeRow = (row: OvertimeRow): OvertimeResponseType => ({
+const attachmentKey = (id: string) => `OVERTIME:${id}`
+
+const mapOvertimeRow = (row: OvertimeRow, attachments: RequestAttachmentRow[] = []): OvertimeResponseType => ({
   id: row.id,
   requesterId: row.requesterId,
   type: 'OVERTIME' as const,
@@ -110,11 +109,7 @@ const mapOvertimeRow = (row: OvertimeRow): OvertimeResponseType => ({
   overtimeHours: row.overtimeHours,
   overtimeReason: row.overtimeReason,
   notes: row.notes ?? null,
-  attachmentUrl: row.attachmentUrl ?? null,
-  attachmentCid: row.attachmentCid ?? null,
-  attachmentName: row.attachmentName ?? null,
-  attachmentMimeType: row.attachmentMimeType ?? null,
-  attachmentSize: row.attachmentSize ?? null,
+  attachments: attachments.map(mapAttachmentRow),
   createdAt: asDateTimeString(row.createdAt),
   updatedAt: asDateTimeString(row.updatedAt),
 })
@@ -148,7 +143,13 @@ export function registerOvertimeRequestRoutes(app: OpenAPIHono) {
         ? await db.select().from(overtimeRequests).where(eq(overtimeRequests.status, status))
         : await db.select().from(overtimeRequests)
 
-      return c.json(rows.map(mapOvertimeRow))
+      const attachmentMap = await fetchAttachmentsForRequests(
+        db,
+        'OVERTIME',
+        rows.map((row) => row.id),
+      )
+
+      return c.json(rows.map((row) => mapOvertimeRow(row, attachmentMap.get(attachmentKey(row.id)) ?? [])))
     },
   )
 
@@ -175,47 +176,54 @@ export function registerOvertimeRequestRoutes(app: OpenAPIHono) {
         .where(eq(employees.id, payload.requesterId))
       if (!requester) return c.json({ error: 'Requester not found' }, 404)
 
-      const created = await db.transaction(async (tx) => {
-        const [row] = await tx
-          .insert(overtimeRequests)
-          .values({
-            id: randomUUID(),
-            requesterId: payload.requesterId,
-            status: 'PENDING',
-            overtimeDate: toDate(payload.overtimeDate),
-            overtimeStartTime: toTime(payload.overtimeStartTime),
-            overtimeEndTime: toTime(payload.overtimeEndTime),
-            overtimeHours: payload.overtimeHours,
-            overtimeReason: payload.overtimeReason,
-            notes: payload.notes ?? null,
-            attachmentUrl: payload.attachmentUrl ?? null,
-            attachmentCid: payload.attachmentCid ?? null,
-            attachmentName: payload.attachmentName ?? null,
-            attachmentMimeType: payload.attachmentMimeType ?? null,
-            attachmentSize: payload.attachmentSize ?? null,
-          })
-          .returning()
-
-        if (payload.approvals && payload.approvals.length > 0) {
-          await tx.insert(approvals).values(
-            payload.approvals.map((appr) => ({
+      try {
+        const created = await db.transaction(async (tx) => {
+          const [row] = await tx
+            .insert(overtimeRequests)
+            .values({
               id: randomUUID(),
-              requestType: 'OVERTIME' as const,
-              requestId: row.id,
-              approverId: appr.approverId,
-              approverLevel: appr.approverLevel,
-              stage: appr.stage,
-              status: appr.status ?? 'PENDING',
-              comments: null,
-              decidedAt: null,
-            })),
-          )
-        }
+              requesterId: payload.requesterId,
+              status: 'PENDING',
+              overtimeDate: toDate(payload.overtimeDate),
+              overtimeStartTime: toTime(payload.overtimeStartTime),
+              overtimeEndTime: toTime(payload.overtimeEndTime),
+              overtimeHours: payload.overtimeHours,
+              overtimeReason: payload.overtimeReason,
+              notes: payload.notes ?? null,
+            })
+            .returning()
 
-        return row
-      })
+          if (payload.approvals && payload.approvals.length > 0) {
+            await tx.insert(approvals).values(
+              payload.approvals.map((appr) => ({
+                id: randomUUID(),
+                requestType: 'OVERTIME' as const,
+                requestId: row.id,
+                approverId: appr.approverId,
+                approverLevel: appr.approverLevel,
+                stage: appr.stage,
+                status: appr.status ?? 'PENDING',
+                comments: null,
+                decidedAt: null,
+              })),
+            )
+          }
 
-      return c.json(mapOvertimeRow(created), 201)
+          const attachments = await linkAttachments(tx, {
+            requestType: 'OVERTIME',
+            requestId: row.id,
+            attachmentIds: payload.attachmentIds ?? [],
+            requesterId: payload.requesterId,
+          })
+
+          return { row, attachments }
+        })
+
+        return c.json(mapOvertimeRow(created.row, created.attachments), 201)
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Failed to create overtime request'
+        return c.json({ error: message }, 400)
+      }
     },
   )
 
@@ -235,7 +243,9 @@ export function registerOvertimeRequestRoutes(app: OpenAPIHono) {
       const { id } = c.req.valid('param')
       const row = await fetchOvertimeRequestById(id)
       if (!row) return c.json({ error: 'Overtime request not found' }, 404)
-      return c.json(mapOvertimeRow(row))
+      const attachmentMap = await fetchAttachmentsForRequests(db, 'OVERTIME', [row.id])
+      const attachments = attachmentMap.get(attachmentKey(row.id)) ?? []
+      return c.json(mapOvertimeRow(row, attachments))
     },
   )
 }

@@ -14,6 +14,13 @@ import {
   leaveTypeEnum,
   requestStatusEnum,
 } from '../db/schema'
+import {
+  RequestAttachmentResponse,
+  fetchAttachmentsForRequests,
+  linkAttachments,
+  mapAttachmentRow,
+  type RequestAttachmentRow,
+} from './attachment-utils'
 
 type LeaveRow = InferSelectModel<typeof leaveRequests>
 
@@ -34,13 +41,7 @@ const ApprovalsSeed = z
   )
   .optional()
 
-const AttachmentMeta = z.object({
-  attachmentUrl: z.string().url(),
-  attachmentCid: z.string().optional(),
-  attachmentName: z.string().optional(),
-  attachmentMimeType: z.string().optional(),
-  attachmentSize: z.number().int().positive().optional(),
-})
+const AttachmentResponse = RequestAttachmentResponse
 
 const LeaveCreate = z
   .object({
@@ -51,9 +52,9 @@ const LeaveCreate = z
     leaveDays: z.number().int().positive(),
     leaveReason: z.string().max(2000),
     notes: z.string().max(2000).optional(),
+    attachmentIds: z.array(z.string().uuid()).max(5).optional(),
     approvals: ApprovalsSeed,
   })
-  .merge(AttachmentMeta)
   .openapi('LeaveRequestCreate')
 
 const LeaveResponse = z
@@ -68,11 +69,7 @@ const LeaveResponse = z
     leaveDays: z.number(),
     leaveReason: z.string(),
     notes: z.string().nullable(),
-    attachmentUrl: z.string().nullable(),
-    attachmentCid: z.string().nullable(),
-    attachmentName: z.string().nullable(),
-    attachmentMimeType: z.string().nullable(),
-    attachmentSize: z.number().int().positive().nullable(),
+    attachments: AttachmentResponse.array(),
     createdAt: z.iso.datetime().nullable(),
     updatedAt: z.iso.datetime().nullable(),
   })
@@ -94,7 +91,9 @@ const asDateTimeString = (value: Date | string | null | undefined) => {
   return value
 }
 
-const mapLeaveRow = (row: LeaveRow): LeaveResponseType => ({
+const attachmentKey = (id: string) => `LEAVE:${id}`
+
+const mapLeaveRow = (row: LeaveRow, attachments: RequestAttachmentRow[] = []): LeaveResponseType => ({
   id: row.id,
   requesterId: row.requesterId,
   type: 'LEAVE' as const,
@@ -105,11 +104,7 @@ const mapLeaveRow = (row: LeaveRow): LeaveResponseType => ({
   leaveDays: row.leaveDays,
   leaveReason: row.leaveReason,
   notes: row.notes ?? null,
-  attachmentUrl: row.attachmentUrl ?? null,
-  attachmentCid: row.attachmentCid ?? null,
-  attachmentName: row.attachmentName ?? null,
-  attachmentMimeType: row.attachmentMimeType ?? null,
-  attachmentSize: row.attachmentSize ?? null,
+  attachments: attachments.map(mapAttachmentRow),
   createdAt: asDateTimeString(row.createdAt),
   updatedAt: asDateTimeString(row.updatedAt),
 })
@@ -153,7 +148,12 @@ export function registerLeaveRequestRoutes(app: OpenAPIHono) {
         conditions.length === 0
           ? await db.select().from(leaveRequests)
           : await db.select().from(leaveRequests).where(and(...conditions))
-      return c.json(rows.map(mapLeaveRow))
+      const attachmentMap = await fetchAttachmentsForRequests(
+        db,
+        'LEAVE',
+        rows.map((row) => row.id),
+      )
+      return c.json(rows.map((row) => mapLeaveRow(row, attachmentMap.get(attachmentKey(row.id)) ?? [])))
     },
   )
 
@@ -180,47 +180,54 @@ export function registerLeaveRequestRoutes(app: OpenAPIHono) {
         .where(eq(employees.id, payload.requesterId))
       if (!requester) return c.json({ error: 'Requester not found' }, 404)
 
-      const created = await db.transaction(async (tx) => {
-        const [row] = await tx
-          .insert(leaveRequests)
-          .values({
-            id: randomUUID(),
-            requesterId: payload.requesterId,
-            status: 'PENDING',
-            leaveType: payload.leaveType,
-            leaveStartDate: toDate(payload.leaveStartDate),
-            leaveEndDate: toDate(payload.leaveEndDate),
-            leaveDays: payload.leaveDays,
-            leaveReason: payload.leaveReason,
-            notes: payload.notes ?? null,
-            attachmentUrl: payload.attachmentUrl ?? null,
-            attachmentCid: payload.attachmentCid ?? null,
-            attachmentName: payload.attachmentName ?? null,
-            attachmentMimeType: payload.attachmentMimeType ?? null,
-            attachmentSize: payload.attachmentSize ?? null,
-          })
-          .returning()
-
-        if (payload.approvals && payload.approvals.length > 0) {
-          await tx.insert(approvals).values(
-            payload.approvals.map((appr) => ({
+      try {
+        const created = await db.transaction(async (tx) => {
+          const [row] = await tx
+            .insert(leaveRequests)
+            .values({
               id: randomUUID(),
-              requestType: 'LEAVE' as const,
-              requestId: row.id,
-              approverId: appr.approverId,
-              approverLevel: appr.approverLevel,
-              stage: appr.stage,
-              status: appr.status ?? 'PENDING',
-              comments: null,
-              decidedAt: null,
-            })),
-          )
-        }
+              requesterId: payload.requesterId,
+              status: 'PENDING',
+              leaveType: payload.leaveType,
+              leaveStartDate: toDate(payload.leaveStartDate),
+              leaveEndDate: toDate(payload.leaveEndDate),
+              leaveDays: payload.leaveDays,
+              leaveReason: payload.leaveReason,
+              notes: payload.notes ?? null,
+            })
+            .returning()
 
-        return row
-      })
+          if (payload.approvals && payload.approvals.length > 0) {
+            await tx.insert(approvals).values(
+              payload.approvals.map((appr) => ({
+                id: randomUUID(),
+                requestType: 'LEAVE' as const,
+                requestId: row.id,
+                approverId: appr.approverId,
+                approverLevel: appr.approverLevel,
+                stage: appr.stage,
+                status: appr.status ?? 'PENDING',
+                comments: null,
+                decidedAt: null,
+              })),
+            )
+          }
 
-      return c.json(mapLeaveRow(created), 201)
+          const attachments = await linkAttachments(tx, {
+            requestType: 'LEAVE',
+            requestId: row.id,
+            attachmentIds: payload.attachmentIds ?? [],
+            requesterId: payload.requesterId,
+          })
+
+          return { row, attachments }
+        })
+
+        return c.json(mapLeaveRow(created.row, created.attachments), 201)
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Failed to create leave request'
+        return c.json({ error: message }, 400)
+      }
     },
   )
 
@@ -240,7 +247,9 @@ export function registerLeaveRequestRoutes(app: OpenAPIHono) {
       const { id } = c.req.valid('param')
       const row = await fetchLeaveRequestById(id)
       if (!row) return c.json({ error: 'Leave request not found' }, 404)
-      return c.json(mapLeaveRow(row))
+      const attachmentMap = await fetchAttachmentsForRequests(db, 'LEAVE', [row.id])
+      const attachments = attachmentMap.get(attachmentKey(row.id)) ?? []
+      return c.json(mapLeaveRow(row, attachments))
     },
   )
 
@@ -260,7 +269,9 @@ export function registerLeaveRequestRoutes(app: OpenAPIHono) {
       const { userId } = c.req.valid('param')
       const row = await fetchLeaveRequestByUserId(userId)
       if (!row) return c.json({ error: 'This User does not have any Leave Request' }, 404)
-      return c.json(mapLeaveRow(row))
+      const attachmentMap = await fetchAttachmentsForRequests(db, 'LEAVE', [row.id])
+      const attachments = attachmentMap.get(attachmentKey(row.id)) ?? []
+      return c.json(mapLeaveRow(row, attachments))
     },
   )
 }

@@ -42,7 +42,7 @@ Backend service for managing employee wallets, authentication with Ethereum sign
 
 3. **Start PostgreSQL** (Docker example)
    ```sh
-   docker compose up -d postgres
+   docker compose up
    ```
 
 4. **Run database migrations**
