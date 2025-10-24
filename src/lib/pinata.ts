@@ -33,11 +33,43 @@ const sanitizeFilename = (rawName: string, fallback: string) => {
   return cleaned.length > 0 ? cleaned : fallback
 }
 
+const normalizeGatewayBase = (raw?: string | null): string => {
+  const fallback = 'https://gateway.pinata.cloud/ipfs'
+  if (!raw || !raw.trim()) {
+    return fallback
+  }
+
+  const trimmed = raw.trim().replace(/\/+$/, '')
+  const withProtocol = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`
+
+  let url: URL
+  try {
+    url = new URL(withProtocol)
+  } catch (error) {
+    throw new Error(`Invalid PINATA_GATEWAY_URL: ${raw}`)
+  }
+
+  url.search = ''
+  url.hash = ''
+
+  const segments = url.pathname
+    .split('/')
+    .map((segment) => segment.trim())
+    .filter(Boolean)
+
+  if (segments.length === 0 || segments[segments.length - 1].toLowerCase() !== 'ipfs') {
+    segments.push('ipfs')
+  }
+
+  url.pathname = `/${segments.join('/')}`
+  return url.toString().replace(/\/+$/, '')
+}
+
 export async function uploadToPinata(payload: UploadPayload, opts: UploadOptions = {}): Promise<PinataResponse> {
   const jwt = process.env.PINATA_JWT
   const apiKey = process.env.PINATA_API_KEY
   const apiSecret = process.env.PINATA_API_SECRET
-  const gatewayBase = Bun.env.PINATA_GATEWAY_URL ?? 'https://gateway.pinata.cloud/ipfs'
+  const gatewayBase = normalizeGatewayBase(Bun.env.PINATA_GATEWAY_URL)
 
   if (!jwt && !(apiKey && apiSecret)) {
     throw new Error('Configure PINATA_JWT or PINATA_API_KEY + PINATA_API_SECRET for uploads.')

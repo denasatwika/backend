@@ -4,6 +4,7 @@ import {
     index, uniqueIndex, check, pgEnum
 } from 'drizzle-orm/pg-core'
 import { sql } from 'drizzle-orm'
+import { id } from 'zod/v4/locales'
 
 /* ================================
    ENUMS (real Postgres enums)
@@ -196,6 +197,18 @@ export const approvals = pgTable('approvals', {
     // optional: block same approver twice in same stage for same request
     uniqueIndex('ux_approvals_request_approver_stage').on(t.requestType, t.requestId, t.approverId, t.stage),
 ])
+
+export const departmentApprovers = pgTable('department_approvers', {
+    id: uuid('id').primaryKey().defaultRandom(),
+    departmentId: uuid('department_id')
+        .references(() => departments.id, { onDelete: 'cascade' })
+        .notNull(),
+    approverId: uuid('approver_id')
+        .references(() => employees.id, { onDelete: 'restrict' })
+        .notNull(),
+    approverLevel: employeeLevelEnum('approver_level').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow(),
+})
 
 /* ================================
    📎 REQUEST ATTACHMENTS
