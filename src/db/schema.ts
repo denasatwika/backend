@@ -17,6 +17,10 @@ export const employeeLevelEnum = pgEnum('employee_level', [
     'EMPLOYEE', 'SUPERVISOR', 'CHIEF', 'HR',
 ])
 
+export const employeeRoleEnum = pgEnum('employee_role', [
+    'USER', 'APPROVER', 'ADMIN'
+])
+
 export const requestTypeEnum = pgEnum('request_type', [
     'OVERTIME', 'LEAVE',
 ])
@@ -49,6 +53,7 @@ export const employees = pgTable('employees', {
     phone: varchar('phone', { length: 20 }).notNull(),
     employmentType: employmentTypeEnum('employment_type').notNull(),
     level: employeeLevelEnum('level').notNull(),
+    role: employeeRoleEnum('role').notNull(),
     departmentId: uuid('department_id')
         .references(() => departments.id, { onDelete: 'restrict' })
         .notNull(),
@@ -138,8 +143,8 @@ export const overtimeRequests = pgTable('overtime_requests', {
     overtimeStartTime: time('overtime_start_time').notNull(), // HH:MM:ss
     overtimeEndTime: time('overtime_end_time').notNull(),
     overtimeHours: integer('overtime_hours').notNull(),
-   overtimeReason: text('overtime_reason').notNull(),
-   notes: text('notes'),
+    overtimeReason: text('overtime_reason').notNull(),
+    notes: text('notes'),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow(),
 }, (t) => [
@@ -177,6 +182,7 @@ export const leaveRequests = pgTable('leave_requests', {
 /* ================================
    ✅ APPROVALS
 ================================ */
+
 export const approvals = pgTable('approvals', {
     id: uuid('id').primaryKey().defaultRandom(),
     requestType: requestTypeEnum('request_type').notNull(),
@@ -203,12 +209,15 @@ export const departmentApprovers = pgTable('department_approvers', {
     departmentId: uuid('department_id')
         .references(() => departments.id, { onDelete: 'cascade' })
         .notNull(),
-    approverId: uuid('approver_id')
+    employeeId: uuid('employee_id')
         .references(() => employees.id, { onDelete: 'restrict' })
         .notNull(),
-    approverLevel: employeeLevelEnum('approver_level').notNull(),
-    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow(),
-})
+    approverStage: integer('approver_stage').notNull(), // 1, 2, 3
+}, (t) => [
+    index('ix_dept_approvers_department').on(t.departmentId),
+    uniqueIndex('ux_dept_approvers_dept_employee').on(t.departmentId, t.employeeId),
+    index('ix_approver_stage').on(t.approverStage),
+])
 
 /* ================================
    📎 REQUEST ATTACHMENTS

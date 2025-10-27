@@ -9,12 +9,12 @@ const mode: ResetMode = arg === 'full' ? 'full' : 'soft'
 // soft mode: transactional tables only
 const tablesSoft = [
   'approvals',
-  'requests',
   'overtime_requests',
   'leave_requests',
   'user_sessions',
   'auth_nonces',
   'wallets',
+  'department_approvers'
 ] as const
 
 // full mode: transactional + master/reference tables for seed data

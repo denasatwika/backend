@@ -5,6 +5,7 @@ import { seedDepartments } from './seeder/departments'
 import { seedEmployees } from './seeder/employees'
 import { seedWallets } from './seeder/wallets'
 import { seedRequestsAndApprovals } from './seeder/requests'
+import { seedDepartmentApprovers } from './seeder/departmentApprovers'
 
 async function main() {
   console.info('🚀 Starting data seeding...')
@@ -12,7 +13,8 @@ async function main() {
   await seedDepartments()
   await seedEmployees()
   await seedWallets()
-  await seedRequestsAndApprovals()
+  await seedDepartmentApprovers()
+  // await seedRequestsAndApprovals()
 
   console.info('✅ Seeding completed successfully.')
 }

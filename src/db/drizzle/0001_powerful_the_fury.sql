@@ -1,0 +1,1 @@
+DROP TABLE "leave_approvals" CASCADE;

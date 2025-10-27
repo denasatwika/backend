@@ -10,8 +10,10 @@ import {
   requestStatusEnum,
   requestTypeEnum,
 } from '../db/schema'
+import { presentApprovalStatus } from '../lib/approval'
 
 const RequestStatus = z.enum(requestStatusEnum.enumValues)
+const ApprovalStatus = z.enum([...requestStatusEnum.enumValues, 'BLOCKED'] as const)
 const RequestType = z.enum(requestTypeEnum.enumValues)
 type RequestTypeValue = (typeof requestTypeEnum.enumValues)[number]
 
@@ -22,7 +24,7 @@ const ApprovalResponse = z.object({
   approverId: z.string().uuid(),
   approverLevel: z.string(),
   stage: z.number().int(),
-  status: RequestStatus,
+  status: ApprovalStatus,
   comments: z.string().nullable(),
   decidedAt: z.string().datetime().nullable(),
   createdAt: z.string().datetime().nullable(),
@@ -30,7 +32,7 @@ const ApprovalResponse = z.object({
 
 const ApprovalListQuery = z.object({
   approverId: z.string().uuid().optional(),
-  status: RequestStatus.optional(),
+  status: ApprovalStatus.optional(),
   requestId: z.string().uuid().optional(),
   requestType: RequestType.optional(),
 })
@@ -46,14 +48,17 @@ const asDateTimeString = (value: Date | string | null | undefined) => {
   return value
 }
 
-const mapApproval = (row: typeof approvals.$inferSelect) => ({
+type ApprovalResponseType = z.infer<typeof ApprovalResponse>
+type ApprovalDbStatus = (typeof requestStatusEnum.enumValues)[number]
+
+const mapApproval = (row: typeof approvals.$inferSelect): ApprovalResponseType => ({
   id: row.id,
   requestId: row.requestId,
   requestType: row.requestType,
   approverId: row.approverId,
   approverLevel: row.approverLevel,
   stage: row.stage,
-  status: row.status,
+  status: presentApprovalStatus(row.status) as ApprovalResponseType['status'],
   comments: row.comments,
   decidedAt: asDateTimeString(row.decidedAt),
   createdAt: asDateTimeString(row.createdAt),
@@ -67,7 +72,10 @@ const resolveRequestStatus = async (requestType: RequestTypeValue, requestId: st
   if (approvalRows.length === 0) return 'PENDING' as const
 
   if (approvalRows.some((row) => row.status === 'REJECTED')) return 'REJECTED' as const
-  if (approvalRows.every((row) => row.status === 'APPROVED')) return 'APPROVED' as const
+
+  const effectiveRows = approvalRows.filter((row) => row.status !== 'CANCELLED')
+  if (effectiveRows.length > 0 && effectiveRows.every((row) => row.status === 'APPROVED')) return 'APPROVED' as const
+
   return 'PENDING' as const
 }
 
@@ -120,7 +128,10 @@ export function registerApprovalRoutes(app: OpenAPIHono) {
 
       const conditions: SQL<unknown>[] = []
       if (filters.approverId) conditions.push(eq(approvals.approverId, filters.approverId))
-      if (filters.status) conditions.push(eq(approvals.status, filters.status))
+      if (filters.status) {
+        const statusValue: ApprovalDbStatus = filters.status === 'BLOCKED' ? 'CANCELLED' : filters.status
+        conditions.push(eq(approvals.status, statusValue))
+      }
       if (filters.requestId) conditions.push(eq(approvals.requestId, filters.requestId))
       if (filters.requestType) conditions.push(eq(approvals.requestType, filters.requestType))
 

@@ -6,12 +6,13 @@ import { OpenAPIHono } from '@hono/zod-openapi'
 import { z } from '@hono/zod-openapi'
 
 import { db } from '../db/db'
-import { departments, employees, employmentTypeEnum, employeeLevelEnum } from '../db/schema'
+import { departments, employees, employmentTypeEnum, employeeLevelEnum, employeeRoleEnum } from '../db/schema'
 
 type EmployeeRow = InferSelectModel<typeof employees>
 
 const EmploymentType = z.enum(employmentTypeEnum.enumValues)
 const EmployeeLevel = z.enum(employeeLevelEnum.enumValues)
+const EmployeeRole = z.enum(employeeRoleEnum.enumValues)
 
 const EmployeeResponse = z.object({
   id: z.string().uuid(),
@@ -20,6 +21,7 @@ const EmployeeResponse = z.object({
   phone: z.string(),
   employmentType: EmploymentType,
   level: EmployeeLevel,
+  role: EmployeeRole,
   departmentId: z.string().uuid(),
   isActive: z.boolean(),
   createdAt: z.string().datetime().nullable(),
@@ -33,6 +35,7 @@ const EmployeeCreate = z
         phone: z.string().min(5),
         employmentType: EmploymentType,
         level: EmployeeLevel,
+        role: EmployeeRole.optional(),
         departmentId: z.string().uuid(),
         isActive: z.boolean().optional(),
     })
@@ -49,6 +52,7 @@ const mapEmployee = (row: EmployeeRow) => ({
   phone: row.phone,
   employmentType: row.employmentType,
   level: row.level,
+  role: row.role,
   departmentId: row.departmentId,
   isActive: row.isActive,
   createdAt: row.createdAt ? row.createdAt.toISOString() : null,
@@ -115,6 +119,7 @@ export function registerEmployeeRoutes(app: OpenAPIHono) {
                     phone: payload.phone,
                     employmentType: payload.employmentType,
                     level: payload.level,
+                    role: payload.role ?? 'USER',
                     departmentId: payload.departmentId,
                     isActive: payload.isActive ?? true,
                 })

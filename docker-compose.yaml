@@ -7,4 +7,4 @@ services:
     environment:
       POSTGRES_USER: gonslali
       POSTGRES_PASSWORD: alexmabar
-      POSTGRES_DB: login_wallet_backend
+      POSTGRES_DB: mybaliola-be

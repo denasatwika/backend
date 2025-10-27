@@ -1,4 +1,5 @@
 CREATE TYPE "public"."employee_level" AS ENUM('EMPLOYEE', 'SUPERVISOR', 'CHIEF', 'HR');--> statement-breakpoint
+CREATE TYPE "public"."employee_role" AS ENUM('USER', 'APPROVER', 'ADMIN');--> statement-breakpoint
 CREATE TYPE "public"."employment_type" AS ENUM('FULL_TIME', 'PROBATION', 'INTERN');--> statement-breakpoint
 CREATE TYPE "public"."leave_type" AS ENUM('Sakit', 'Izin', 'Cuti');--> statement-breakpoint
 CREATE TYPE "public"."request_status" AS ENUM('PENDING', 'APPROVED', 'REJECTED', 'CANCELLED');--> statement-breakpoint
@@ -27,6 +28,13 @@ CREATE TABLE "auth_nonces" (
 	CONSTRAINT "auth_nonces_nonce_unique" UNIQUE("nonce")
 );
 --> statement-breakpoint
+CREATE TABLE "department_approvers" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"department_id" uuid NOT NULL,
+	"employee_id" uuid NOT NULL,
+	"approver_stage" integer NOT NULL
+);
+--> statement-breakpoint
 CREATE TABLE "departments" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
 	"name" varchar(100) NOT NULL,
@@ -42,11 +50,24 @@ CREATE TABLE "employees" (
 	"phone" varchar(20) NOT NULL,
 	"employment_type" "employment_type" NOT NULL,
 	"level" "employee_level" NOT NULL,
+	"role" "employee_role" NOT NULL,
 	"department_id" uuid NOT NULL,
 	"is_active" boolean DEFAULT true NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now(),
 	"updated_at" timestamp with time zone DEFAULT now(),
 	CONSTRAINT "employees_email_unique" UNIQUE("email")
+);
+--> statement-breakpoint
+CREATE TABLE "leave_approvals" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"leave_request_id" uuid NOT NULL,
+	"approver_id" uuid NOT NULL,
+	"approver_level" "employee_level" NOT NULL,
+	"stage" integer NOT NULL,
+	"status" "request_status" DEFAULT 'PENDING' NOT NULL,
+	"comments" text,
+	"decided_at" timestamp with time zone,
+	"created_at" timestamp with time zone DEFAULT now()
 );
 --> statement-breakpoint
 CREATE TABLE "leave_requests" (
@@ -124,7 +145,11 @@ CREATE TABLE "wallets" (
 );
 --> statement-breakpoint
 ALTER TABLE "approvals" ADD CONSTRAINT "approvals_approver_id_employees_id_fk" FOREIGN KEY ("approver_id") REFERENCES "public"."employees"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "department_approvers" ADD CONSTRAINT "department_approvers_department_id_departments_id_fk" FOREIGN KEY ("department_id") REFERENCES "public"."departments"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "department_approvers" ADD CONSTRAINT "department_approvers_employee_id_employees_id_fk" FOREIGN KEY ("employee_id") REFERENCES "public"."employees"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "employees" ADD CONSTRAINT "employees_department_id_departments_id_fk" FOREIGN KEY ("department_id") REFERENCES "public"."departments"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "leave_approvals" ADD CONSTRAINT "leave_approvals_leave_request_id_leave_requests_id_fk" FOREIGN KEY ("leave_request_id") REFERENCES "public"."leave_requests"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "leave_approvals" ADD CONSTRAINT "leave_approvals_approver_id_employees_id_fk" FOREIGN KEY ("approver_id") REFERENCES "public"."employees"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "leave_requests" ADD CONSTRAINT "leave_requests_requester_id_employees_id_fk" FOREIGN KEY ("requester_id") REFERENCES "public"."employees"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "overtime_requests" ADD CONSTRAINT "overtime_requests_requester_id_employees_id_fk" FOREIGN KEY ("requester_id") REFERENCES "public"."employees"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "request_attachments" ADD CONSTRAINT "request_attachments_uploader_id_employees_id_fk" FOREIGN KEY ("uploader_id") REFERENCES "public"."employees"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
@@ -135,6 +160,12 @@ CREATE UNIQUE INDEX "ux_approvals_request_stage" ON "approvals" USING btree ("re
 CREATE UNIQUE INDEX "ux_approvals_request_approver_stage" ON "approvals" USING btree ("request_type","request_id","approver_id","stage");--> statement-breakpoint
 CREATE INDEX "ix_auth_nonces_addr" ON "auth_nonces" USING btree ("wallet_address");--> statement-breakpoint
 CREATE INDEX "ix_auth_nonces_expiry" ON "auth_nonces" USING btree ("expires_at");--> statement-breakpoint
+CREATE INDEX "ix_dept_approvers_department" ON "department_approvers" USING btree ("department_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "ux_dept_approvers_dept_employee" ON "department_approvers" USING btree ("department_id","employee_id");--> statement-breakpoint
+CREATE INDEX "ix_approver_stage" ON "department_approvers" USING btree ("approver_stage");--> statement-breakpoint
+CREATE INDEX "ix_leave_approvals_request" ON "leave_approvals" USING btree ("leave_request_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "ux_leave_approvals_request_stage" ON "leave_approvals" USING btree ("leave_request_id","stage");--> statement-breakpoint
+CREATE UNIQUE INDEX "ux_leave_approvals_request_approver_stage" ON "leave_approvals" USING btree ("leave_request_id","approver_id","stage");--> statement-breakpoint
 CREATE INDEX "ix_leave_requests_requester" ON "leave_requests" USING btree ("requester_id");--> statement-breakpoint
 CREATE INDEX "ix_leave_requests_status" ON "leave_requests" USING btree ("status");--> statement-breakpoint
 CREATE INDEX "ix_leave_requests_type" ON "leave_requests" USING btree ("leave_type");--> statement-breakpoint

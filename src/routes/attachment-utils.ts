@@ -2,6 +2,7 @@ import { and, eq, inArray, isNull, not } from 'drizzle-orm'
 import type { InferSelectModel } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 
+import { db } from '../db/db'
 import type { DB } from '../db/db'
 import { requestAttachments, requestTypeEnum } from '../db/schema'
 
@@ -46,8 +47,11 @@ const makeAttachmentKey = (requestType: RequestTypeValue, requestId: string) => 
 
 export type AttachmentMap = Map<string, RequestAttachmentRow[]>
 
+type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0]
+type Executor = DB | Transaction
+
 export async function fetchAttachmentsForRequests(
-  db: DB,
+  db: Executor,
   requestType: RequestTypeValue,
   requestIds: readonly string[],
 ): Promise<AttachmentMap> {
@@ -79,7 +83,7 @@ export async function fetchAttachmentsForRequests(
 }
 
 export async function linkAttachments(
-  tx: DB,
+  tx: Executor,
   params: {
     requestType: RequestTypeValue
     requestId: string
@@ -130,7 +134,7 @@ export async function linkAttachments(
 }
 
 export async function replaceAttachments(
-  tx: DB,
+  tx: Executor,
   params: {
     requestType: RequestTypeValue
     requestId: string

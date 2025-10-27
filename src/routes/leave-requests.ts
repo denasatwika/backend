@@ -1,19 +1,12 @@
 import { randomUUID } from 'node:crypto'
 
-import { and, eq } from 'drizzle-orm'
-import type { InferSelectModel, SQL } from 'drizzle-orm'
+import { and, eq, type SQL } from 'drizzle-orm'
 import { OpenAPIHono } from '@hono/zod-openapi'
 import { z } from '@hono/zod-openapi'
 
 import { db } from '../db/db'
-import {
-  approvals,
-  employees,
-  employeeLevelEnum,
-  leaveRequests,
-  leaveTypeEnum,
-  requestStatusEnum,
-} from '../db/schema'
+import { approvals, employeeLevelEnum, leaveRequests, leaveTypeEnum, requestStatusEnum } from '../db/schema'
+import { ApprovalError, planApprovals, materializeLeaveApprovals, presentApprovalStatus, approveLeave, rejectLeave } from '../lib/approval'
 import {
   RequestAttachmentResponse,
   fetchAttachmentsForRequests,
@@ -22,30 +15,34 @@ import {
   type RequestAttachmentRow,
 } from './attachment-utils'
 
-type LeaveRow = InferSelectModel<typeof leaveRequests>
+type LeaveRow = typeof leaveRequests.$inferSelect
+type LeaveApprovalRow = typeof approvals.$inferSelect
 
 const LeaveType = z.enum(leaveTypeEnum.enumValues)
 const RequestStatus = z.enum(requestStatusEnum.enumValues)
 const EmployeeLevel = z.enum(employeeLevelEnum.enumValues)
+const ApprovalPresentationStatus = z.enum(['PENDING', 'APPROVED', 'REJECTED', 'CANCELLED', 'BLOCKED'])
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
 
-const ApprovalsSeed = z
-  .array(
-    z.object({
-      approverId: z.uuid(),
-      approverLevel: EmployeeLevel,
-      stage: z.number().int().positive(),
-      status: RequestStatus.optional().default('PENDING'),
-    }),
-  )
-  .optional()
-
 const AttachmentResponse = RequestAttachmentResponse
+
+const LeaveApprovalResponse = z.object({
+  id: z.string().uuid(),
+  leaveRequestId: z.string().uuid(),
+  approverId: z.string().uuid(),
+  approverLevel: EmployeeLevel,
+  stage: z.number().int().positive(),
+  status: ApprovalPresentationStatus,
+  comments: z.string().nullable(),
+  decidedAt: z.string().datetime().nullable(),
+})
+
+type LeaveApprovalResponseType = z.infer<typeof LeaveApprovalResponse>
 
 const LeaveCreate = z
   .object({
-    requesterId: z.uuid(),
+    requesterId: z.string().uuid(),
     leaveType: LeaveType,
     leaveStartDate: z.string().regex(ISO_DATE),
     leaveEndDate: z.string().regex(ISO_DATE),
@@ -53,14 +50,20 @@ const LeaveCreate = z
     leaveReason: z.string().max(2000),
     notes: z.string().max(2000).optional(),
     attachmentIds: z.array(z.string().uuid()).max(5).optional(),
-    approvals: ApprovalsSeed,
   })
   .openapi('LeaveRequestCreate')
 
+const LeaveDecisionPayload = z
+  .object({
+    actorId: z.string().uuid(),
+    comments: z.string().max(2000).optional(),
+  })
+  .openapi('LeaveDecision')
+
 const LeaveResponse = z
   .object({
-    id: z.uuid(),
-    requesterId: z.uuid(),
+    id: z.string().uuid(),
+    requesterId: z.string().uuid(),
     type: z.literal('LEAVE'),
     status: RequestStatus,
     leaveType: LeaveType,
@@ -70,12 +73,19 @@ const LeaveResponse = z
     leaveReason: z.string(),
     notes: z.string().nullable(),
     attachments: AttachmentResponse.array(),
-    createdAt: z.iso.datetime().nullable(),
-    updatedAt: z.iso.datetime().nullable(),
+    createdAt: z.string().datetime().nullable(),
+    updatedAt: z.string().datetime().nullable(),
+    approvals: LeaveApprovalResponse.array(),
   })
   .openapi('LeaveRequest')
 
 type LeaveResponseType = z.infer<typeof LeaveResponse>
+
+const LeaveDecisionResponse = z.object({
+  id: z.string().uuid(),
+  status: RequestStatus,
+  approvals: LeaveApprovalResponse.array(),
+})
 
 const toDate = (value: string) => value
 
@@ -93,10 +103,14 @@ const asDateTimeString = (value: Date | string | null | undefined) => {
 
 const attachmentKey = (id: string) => `LEAVE:${id}`
 
+const normalizeApprovalStatus = (
+  status: (typeof requestStatusEnum.enumValues)[number],
+): LeaveApprovalResponseType['status'] => presentApprovalStatus(status) as LeaveApprovalResponseType['status']
+
 const mapLeaveRow = (row: LeaveRow, attachments: RequestAttachmentRow[] = []): LeaveResponseType => ({
   id: row.id,
   requesterId: row.requesterId,
-  type: 'LEAVE' as const,
+  type: 'LEAVE',
   status: row.status,
   leaveType: row.leaveType,
   leaveStartDate: asDateString(row.leaveStartDate)!,
@@ -107,6 +121,18 @@ const mapLeaveRow = (row: LeaveRow, attachments: RequestAttachmentRow[] = []): L
   attachments: attachments.map(mapAttachmentRow),
   createdAt: asDateTimeString(row.createdAt),
   updatedAt: asDateTimeString(row.updatedAt),
+  approvals: [],
+})
+
+const mapLeaveApproval = (row: LeaveApprovalRow): LeaveApprovalResponseType => ({
+  id: row.id,
+  leaveRequestId: row.requestId,
+  approverId: row.approverId,
+  approverLevel: row.approverLevel,
+  stage: row.stage,
+  status: normalizeApprovalStatus(row.status),
+  comments: row.comments ?? null,
+  decidedAt: asDateTimeString(row.decidedAt),
 })
 
 const fetchLeaveRequestById = async (id: string) => {
@@ -119,6 +145,25 @@ const fetchLeaveRequestByUserId = async (userId: string) => {
   return row ?? null
 }
 
+const fetchLeaveApprovals = async (executor: any, leaveRequestId: string) => {
+  const rows = await executor
+    .select()
+    .from(approvals)
+    .where(and(eq(approvals.requestType, 'LEAVE'), eq(approvals.requestId, leaveRequestId)))
+    .orderBy(approvals.stage)
+  return rows.map(mapLeaveApproval)
+}
+
+const handleApprovalError = (c: any, error: unknown) => {
+  if (error instanceof ApprovalError) {
+    return c.json({ error: error.message }, error.status)
+  }
+  if (error instanceof Error) {
+    return c.json({ error: error.message }, 400)
+  }
+  return c.json({ error: 'Unexpected error' }, 500)
+}
+
 export function registerLeaveRequestRoutes(app: OpenAPIHono) {
   // Lists leave requests with filters for type, status, or requester.
   app.openapi(
@@ -127,7 +172,7 @@ export function registerLeaveRequestRoutes(app: OpenAPIHono) {
       path: '/leave-requests',
       tags: ['Leave Requests'],
       request: {
-        query: z.object({ status: RequestStatus.optional(), leaveType: LeaveType.optional(), requesterId: z.uuid().optional() }),
+        query: z.object({ status: RequestStatus.optional(), leaveType: LeaveType.optional(), requesterId: z.string().uuid().optional() }),
       },
       responses: {
         200: {
@@ -148,16 +193,29 @@ export function registerLeaveRequestRoutes(app: OpenAPIHono) {
         conditions.length === 0
           ? await db.select().from(leaveRequests)
           : await db.select().from(leaveRequests).where(and(...conditions))
+
       const attachmentMap = await fetchAttachmentsForRequests(
         db,
         'LEAVE',
         rows.map((row) => row.id),
       )
-      return c.json(rows.map((row) => mapLeaveRow(row, attachmentMap.get(attachmentKey(row.id)) ?? [])))
+
+      return c.json(
+        await Promise.all(
+          rows.map(async (row) => {
+            const attachments = attachmentMap.get(attachmentKey(row.id)) ?? []
+            const approvals = await fetchLeaveApprovals(db, row.id)
+            return {
+              ...mapLeaveRow(row, attachments),
+              approvals,
+            }
+          }),
+        ),
+      )
     },
   )
 
-  // Creates a leave request and optional approval flow.
+  // Creates a leave request and seeds automatic approval chain.
   app.openapi(
     {
       method: 'post',
@@ -169,19 +227,16 @@ export function registerLeaveRequestRoutes(app: OpenAPIHono) {
       responses: {
         201: { description: 'Created', content: { 'application/json': { schema: LeaveResponse } } },
         404: { description: 'Requester not found' },
+        422: { description: 'Approval chain unavailable' },
       },
     },
     async (c) => {
       const payload = LeaveCreate.parse(await c.req.json())
 
-      const [requester] = await db
-        .select({ id: employees.id })
-        .from(employees)
-        .where(eq(employees.id, payload.requesterId))
-      if (!requester) return c.json({ error: 'Requester not found' }, 404)
-
       try {
         const created = await db.transaction(async (tx) => {
+          const chain = await planApprovals(tx, { requesterId: payload.requesterId })
+
           const [row] = await tx
             .insert(leaveRequests)
             .values({
@@ -197,21 +252,7 @@ export function registerLeaveRequestRoutes(app: OpenAPIHono) {
             })
             .returning()
 
-          if (payload.approvals && payload.approvals.length > 0) {
-            await tx.insert(approvals).values(
-              payload.approvals.map((appr) => ({
-                id: randomUUID(),
-                requestType: 'LEAVE' as const,
-                requestId: row.id,
-                approverId: appr.approverId,
-                approverLevel: appr.approverLevel,
-                stage: appr.stage,
-                status: appr.status ?? 'PENDING',
-                comments: null,
-                decidedAt: null,
-              })),
-            )
-          }
+          await materializeLeaveApprovals(tx, row.id, chain)
 
           const attachments = await linkAttachments(tx, {
             requestType: 'LEAVE',
@@ -220,24 +261,125 @@ export function registerLeaveRequestRoutes(app: OpenAPIHono) {
             requesterId: payload.requesterId,
           })
 
-          return { row, attachments }
+          const approvals = await fetchLeaveApprovals(tx, row.id)
+
+          return { row, approvals, attachments }
         })
 
-        return c.json(mapLeaveRow(created.row, created.attachments), 201)
+        return c.json(
+          {
+            ...mapLeaveRow(created.row, created.attachments),
+            approvals: created.approvals,
+          },
+          201,
+        )
       } catch (error) {
-        const message = error instanceof Error ? error.message : 'Failed to create leave request'
-        return c.json({ error: message }, 400)
+        return handleApprovalError(c, error)
       }
     },
   )
 
-  // Fetches a specific leave request by its identifier.
+  // Approves the current stage for a leave request.
+  app.openapi(
+    {
+      method: 'post',
+      path: '/leave-requests/{id}/approve',
+      tags: ['Leave Requests'],
+      request: {
+        params: z.object({ id: z.string().uuid() }),
+        body: { required: true, content: { 'application/json': { schema: LeaveDecisionPayload } } },
+      },
+      responses: {
+        200: { description: 'Approved', content: { 'application/json': { schema: LeaveDecisionResponse } } },
+        403: { description: 'Forbidden' },
+        404: { description: 'Not found' },
+        409: { description: 'Stage not pending' },
+      },
+    },
+    async (c) => {
+      const { id } = c.req.valid('param')
+      const payload = LeaveDecisionPayload.parse(await c.req.json())
+
+      try {
+        const result = await db.transaction(async (tx) => {
+          await approveLeave(tx, id, payload.actorId, payload.comments)
+
+          const [request] = await tx.select().from(leaveRequests).where(eq(leaveRequests.id, id))
+          if (!request) {
+            throw new ApprovalError(404, 'Leave request not found')
+          }
+
+          const approvals = await fetchLeaveApprovals(tx, id)
+          return { request, approvals }
+        })
+
+        return c.json(
+          LeaveDecisionResponse.parse({
+            id,
+            status: result.request.status,
+            approvals: result.approvals,
+          }),
+        )
+      } catch (error) {
+        return handleApprovalError(c, error)
+      }
+    },
+  )
+
+  // Rejects the current stage for a leave request.
+  app.openapi(
+    {
+      method: 'post',
+      path: '/leave-requests/{id}/reject',
+      tags: ['Leave Requests'],
+      request: {
+        params: z.object({ id: z.string().uuid() }),
+        body: { required: true, content: { 'application/json': { schema: LeaveDecisionPayload } } },
+      },
+      responses: {
+        200: { description: 'Rejected', content: { 'application/json': { schema: LeaveDecisionResponse } } },
+        403: { description: 'Forbidden' },
+        404: { description: 'Not found' },
+        409: { description: 'Stage not pending' },
+      },
+    },
+    async (c) => {
+      const { id } = c.req.valid('param')
+      const payload = LeaveDecisionPayload.parse(await c.req.json())
+
+      try {
+        const result = await db.transaction(async (tx) => {
+          await rejectLeave(tx, id, payload.actorId, payload.comments)
+
+          const [request] = await tx.select().from(leaveRequests).where(eq(leaveRequests.id, id))
+          if (!request) {
+            throw new ApprovalError(404, 'Leave request not found')
+          }
+
+          const approvals = await fetchLeaveApprovals(tx, id)
+          return { request, approvals }
+        })
+
+        return c.json(
+          LeaveDecisionResponse.parse({
+            id,
+            status: result.request.status,
+            approvals: result.approvals,
+          }),
+        )
+      } catch (error) {
+        return handleApprovalError(c, error)
+      }
+    },
+  )
+
+  // Fetches a specific leave request with approvals.
   app.openapi(
     {
       method: 'get',
-      path: '/leave-request/{id}',
+      path: '/leave-requests/{id}',
       tags: ['Leave Requests'],
-      request: { params: z.object({ id: z.uuid() }) },
+      request: { params: z.object({ id: z.string().uuid() }) },
       responses: {
         200: { description: 'Detail', content: { 'application/json': { schema: LeaveResponse } } },
         404: { description: 'Not found' },
@@ -247,9 +389,13 @@ export function registerLeaveRequestRoutes(app: OpenAPIHono) {
       const { id } = c.req.valid('param')
       const row = await fetchLeaveRequestById(id)
       if (!row) return c.json({ error: 'Leave request not found' }, 404)
+
       const attachmentMap = await fetchAttachmentsForRequests(db, 'LEAVE', [row.id])
-      const attachments = attachmentMap.get(attachmentKey(row.id)) ?? []
-      return c.json(mapLeaveRow(row, attachments))
+      const approvals = await fetchLeaveApprovals(db, id)
+      return c.json({
+        ...mapLeaveRow(row, attachmentMap.get(attachmentKey(row.id)) ?? []),
+        approvals,
+      })
     },
   )
 
@@ -259,7 +405,7 @@ export function registerLeaveRequestRoutes(app: OpenAPIHono) {
       method: 'get',
       path: '/leave-requests/by-user/{userId}',
       tags: ['Leave Requests'],
-      request: { params: z.object({ userId: z.uuid() }) },
+      request: { params: z.object({ userId: z.string().uuid() }) },
       responses: {
         200: { description: 'Detail', content: { 'application/json': { schema: LeaveResponse } } },
         404: { description: 'Not found' },
@@ -268,10 +414,13 @@ export function registerLeaveRequestRoutes(app: OpenAPIHono) {
     async (c) => {
       const { userId } = c.req.valid('param')
       const row = await fetchLeaveRequestByUserId(userId)
-      if (!row) return c.json({ error: 'This User does not have any Leave Request' }, 404)
+      if (!row) return c.json({ error: 'This user does not have any Leave Request' }, 404)
       const attachmentMap = await fetchAttachmentsForRequests(db, 'LEAVE', [row.id])
-      const attachments = attachmentMap.get(attachmentKey(row.id)) ?? []
-      return c.json(mapLeaveRow(row, attachments))
+      const approvals = await fetchLeaveApprovals(db, row.id)
+      return c.json({
+        ...mapLeaveRow(row, attachmentMap.get(attachmentKey(row.id)) ?? []),
+        approvals,
+      })
     },
   )
 }

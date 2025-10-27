@@ -25,11 +25,11 @@ export async function seedWallets() {
       walletType: "metamask",
     },
     {
-      employeeEmail: "bob.supervisor@example.com",
+      employeeEmail: "ramadika@example.com",
       address: "0xc2BEc38c938F8CA3C7033C746f4AA2D822354B13",
       isPrimary: true,
       isVerified: true,
-      nickname: "Bob Supervisor",
+      nickname: "Rama",
       walletType: "metamask",
     },
     {
