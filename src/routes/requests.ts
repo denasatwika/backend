@@ -20,6 +20,7 @@ import {
   type RequestAttachmentRow,
 } from './attachment-utils'
 import { presentApprovalStatus } from '../lib/approval'
+import { approvalKey, collectRequesterMeta, type RequesterMeta } from '../lib/requester'
 
 type OvertimeRow = InferSelectModel<typeof overtimeRequests>
 type LeaveRow = InferSelectModel<typeof leaveRequests>
@@ -52,12 +53,17 @@ const ApprovalResponse = z.object({
   comments: z.string().nullable(),
   decidedAt: z.string().datetime().nullable(),
   createdAt: z.string().datetime().nullable(),
+  requesterId: z.string().uuid().nullable(),
+  requesterName: z.string().nullable(),
+  requesterDepartment: z.string().nullable(),
 })
 
 const RequestResponse = z
   .object({
     id: z.string().uuid(),
     requesterId: z.string().uuid(),
+    requesterName: z.string().nullable(),
+    requesterDepartment: z.string().nullable(),
     type: RequestType,
     status: RequestStatus,
     overtimeDate: z.string().regex(ISO_DATE).nullable(),
@@ -100,7 +106,7 @@ const asTimeString = (value: string | null | undefined) => {
   return value.slice(0, 5)
 }
 
-const mapApproval = (row: ApprovalRow): ApprovalResponseType => ({
+const mapApproval = (row: ApprovalRow, meta?: RequesterMeta): ApprovalResponseType => ({
   id: row.id,
   requestId: row.requestId,
   requestType: row.requestType,
@@ -111,11 +117,20 @@ const mapApproval = (row: ApprovalRow): ApprovalResponseType => ({
   comments: row.comments ?? null,
   decidedAt: asDateTimeString(row.decidedAt),
   createdAt: asDateTimeString(row.createdAt),
+  requesterId: meta?.requesterId ?? null,
+  requesterName: meta?.requesterName ?? null,
+  requesterDepartment: meta?.requesterDepartment ?? null,
 })
 
-const mapOvertimeRow = (row: OvertimeRow, attachments: RequestAttachmentRow[] = []): RequestResponseType => ({
+const mapOvertimeRow = (
+  row: OvertimeRow,
+  attachments: RequestAttachmentRow[] = [],
+  meta?: RequesterMeta,
+): RequestResponseType => ({
   id: row.id,
   requesterId: row.requesterId,
+  requesterName: meta?.requesterName ?? null,
+  requesterDepartment: meta?.requesterDepartment ?? null,
   type: 'OVERTIME',
   status: row.status,
   overtimeDate: asDateString(row.overtimeDate),
@@ -135,9 +150,15 @@ const mapOvertimeRow = (row: OvertimeRow, attachments: RequestAttachmentRow[] = 
   updatedAt: asDateTimeString(row.updatedAt),
 })
 
-const mapLeaveRow = (row: LeaveRow, attachments: RequestAttachmentRow[] = []): RequestResponseType => ({
+const mapLeaveRow = (
+  row: LeaveRow,
+  attachments: RequestAttachmentRow[] = [],
+  meta?: RequesterMeta,
+): RequestResponseType => ({
   id: row.id,
   requesterId: row.requesterId,
+  requesterName: meta?.requesterName ?? null,
+  requesterDepartment: meta?.requesterDepartment ?? null,
   type: 'LEAVE',
   status: row.status,
   overtimeDate: null,
@@ -160,9 +181,18 @@ const mapLeaveRow = (row: LeaveRow, attachments: RequestAttachmentRow[] = []): R
 const fetchApprovalsForRequests = async (
   type: RequestTypeValue,
   requestIds: readonly string[],
+  requesterMeta?: Map<string, RequesterMeta>,
 ): Promise<Map<string, ApprovalResponseType[]>> => {
   const map = new Map<string, ApprovalResponseType[]>()
   if (requestIds.length === 0) return map
+
+  let metaMap = requesterMeta
+  if (!metaMap) {
+    metaMap = await collectRequesterMeta(
+      db,
+      requestIds.map((requestId) => ({ requestType: type, requestId })),
+    )
+  }
 
   const rows = await db
     .select()
@@ -177,7 +207,7 @@ const fetchApprovalsForRequests = async (
 
   for (const row of rows) {
     const bucket = map.get(row.requestId)
-    const approval = mapApproval(row)
+    const approval = mapApproval(row, metaMap?.get(approvalKey(type, row.requestId)))
     if (bucket) {
       bucket.push(approval)
     } else {
@@ -228,6 +258,10 @@ export function registerRequestRoutes(app: OpenAPIHono) {
           ? await db.select().from(overtimeRequests).where(eq(overtimeRequests.status, status))
           : await db.select().from(overtimeRequests)
 
+        const requesterMeta = await collectRequesterMeta(
+          db,
+          rows.map((row) => ({ requestType: 'OVERTIME', requestId: row.id })),
+        )
         const attachmentMap = await fetchAttachmentsForRequests(
           db,
           'OVERTIME',
@@ -236,12 +270,17 @@ export function registerRequestRoutes(app: OpenAPIHono) {
         const approvalMap = await fetchApprovalsForRequests(
           'OVERTIME',
           rows.map((row) => row.id),
+          requesterMeta,
         )
 
         results.push(
           ...rows.map((row) =>
             attachApprovals(
-              mapOvertimeRow(row, attachmentMap.get(attachmentKey('OVERTIME', row.id)) ?? []),
+              mapOvertimeRow(
+                row,
+                attachmentMap.get(attachmentKey('OVERTIME', row.id)) ?? [],
+                requesterMeta.get(approvalKey('OVERTIME', row.id)),
+              ),
               approvalMap.get(row.id) ?? [],
             ),
           ),
@@ -253,6 +292,10 @@ export function registerRequestRoutes(app: OpenAPIHono) {
           ? await db.select().from(leaveRequests).where(eq(leaveRequests.status, status))
           : await db.select().from(leaveRequests)
 
+        const requesterMeta = await collectRequesterMeta(
+          db,
+          rows.map((row) => ({ requestType: 'LEAVE', requestId: row.id })),
+        )
         const attachmentMap = await fetchAttachmentsForRequests(
           db,
           'LEAVE',
@@ -261,12 +304,17 @@ export function registerRequestRoutes(app: OpenAPIHono) {
         const approvalMap = await fetchApprovalsForRequests(
           'LEAVE',
           rows.map((row) => row.id),
+          requesterMeta,
         )
 
         results.push(
           ...rows.map((row) =>
             attachApprovals(
-              mapLeaveRow(row, attachmentMap.get(attachmentKey('LEAVE', row.id)) ?? []),
+              mapLeaveRow(
+                row,
+                attachmentMap.get(attachmentKey('LEAVE', row.id)) ?? [],
+                requesterMeta.get(approvalKey('LEAVE', row.id)),
+              ),
               approvalMap.get(row.id) ?? [],
             ),
           ),
@@ -293,15 +341,23 @@ export function registerRequestRoutes(app: OpenAPIHono) {
       const record = await fetchRequestRecordById(id)
       if (!record) return c.json({ error: 'Request not found' }, 404)
 
+      const requesterMeta = await collectRequesterMeta(db, [
+        { requestType: record.type, requestId: record.value.id },
+      ])
       const attachmentMap = await fetchAttachmentsForRequests(db, record.type, [record.value.id])
-      const approvalsMap = await fetchApprovalsForRequests(record.type, [record.value.id])
+      const approvalsMap = await fetchApprovalsForRequests(
+        record.type,
+        [record.value.id],
+        requesterMeta,
+      )
       const attachments = attachmentMap.get(attachmentKey(record.type, record.value.id)) ?? []
       const approvalsList = approvalsMap.get(record.value.id) ?? []
+      const meta = requesterMeta.get(approvalKey(record.type, record.value.id))
 
       const response =
         record.type === 'OVERTIME'
-          ? attachApprovals(mapOvertimeRow(record.value, attachments), approvalsList)
-          : attachApprovals(mapLeaveRow(record.value, attachments), approvalsList)
+          ? attachApprovals(mapOvertimeRow(record.value, attachments, meta), approvalsList)
+          : attachApprovals(mapLeaveRow(record.value, attachments, meta), approvalsList)
 
       return c.json(response)
     },

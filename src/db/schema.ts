@@ -33,6 +33,14 @@ export const leaveTypeEnum = pgEnum('leave_type', [
     'Sakit', 'Izin', 'Cuti',
 ])
 
+export const attendanceEventTypeEnum = pgEnum('attendance_event_type', [
+    'CHECK_IN', 'CHECK_OUT'
+])
+
+export const attendanceStatusEnum = pgEnum('attendance_status', [
+    'PRESENT', 'ABSENT', 'LATE', 'ON_LEAVE'
+])
+
 /* ================================
    🏢 MASTER DATA
 ================================ */

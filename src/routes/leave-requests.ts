@@ -7,6 +7,7 @@ import { z } from '@hono/zod-openapi'
 import { db } from '../db/db'
 import { approvals, employeeLevelEnum, leaveRequests, leaveTypeEnum, requestStatusEnum } from '../db/schema'
 import { ApprovalError, planApprovals, materializeLeaveApprovals, presentApprovalStatus, approveLeave, rejectLeave } from '../lib/approval'
+import { approvalKey, collectRequesterMeta, fetchLeaveRequester, type RequesterMeta } from '../lib/requester'
 import {
   RequestAttachmentResponse,
   fetchAttachmentsForRequests,
@@ -36,6 +37,9 @@ const LeaveApprovalResponse = z.object({
   status: ApprovalPresentationStatus,
   comments: z.string().nullable(),
   decidedAt: z.string().datetime().nullable(),
+  requesterId: z.string().uuid().nullable(),
+  requesterName: z.string().nullable(),
+  requesterDepartment: z.string().nullable(),
 })
 
 type LeaveApprovalResponseType = z.infer<typeof LeaveApprovalResponse>
@@ -64,6 +68,8 @@ const LeaveResponse = z
   .object({
     id: z.string().uuid(),
     requesterId: z.string().uuid(),
+    requesterName: z.string().nullable(),
+    requesterDepartment: z.string().nullable(),
     type: z.literal('LEAVE'),
     status: RequestStatus,
     leaveType: LeaveType,
@@ -107,9 +113,15 @@ const normalizeApprovalStatus = (
   status: (typeof requestStatusEnum.enumValues)[number],
 ): LeaveApprovalResponseType['status'] => presentApprovalStatus(status) as LeaveApprovalResponseType['status']
 
-const mapLeaveRow = (row: LeaveRow, attachments: RequestAttachmentRow[] = []): LeaveResponseType => ({
+const mapLeaveRow = (
+  row: LeaveRow,
+  attachments: RequestAttachmentRow[] = [],
+  meta?: RequesterMeta | null,
+): LeaveResponseType => ({
   id: row.id,
   requesterId: row.requesterId,
+  requesterName: meta?.requesterName ?? null,
+  requesterDepartment: meta?.requesterDepartment ?? null,
   type: 'LEAVE',
   status: row.status,
   leaveType: row.leaveType,
@@ -124,7 +136,7 @@ const mapLeaveRow = (row: LeaveRow, attachments: RequestAttachmentRow[] = []): L
   approvals: [],
 })
 
-const mapLeaveApproval = (row: LeaveApprovalRow): LeaveApprovalResponseType => ({
+const mapLeaveApproval = (row: LeaveApprovalRow, meta?: RequesterMeta | null): LeaveApprovalResponseType => ({
   id: row.id,
   leaveRequestId: row.requestId,
   approverId: row.approverId,
@@ -133,6 +145,9 @@ const mapLeaveApproval = (row: LeaveApprovalRow): LeaveApprovalResponseType => (
   status: normalizeApprovalStatus(row.status),
   comments: row.comments ?? null,
   decidedAt: asDateTimeString(row.decidedAt),
+  requesterId: meta?.requesterId ?? null,
+  requesterName: meta?.requesterName ?? null,
+  requesterDepartment: meta?.requesterDepartment ?? null,
 })
 
 const fetchLeaveRequestById = async (id: string) => {
@@ -145,13 +160,14 @@ const fetchLeaveRequestByUserId = async (userId: string) => {
   return row ?? null
 }
 
-const fetchLeaveApprovals = async (executor: any, leaveRequestId: string) => {
-  const rows = await executor
+const fetchLeaveApprovals = async (executor: any, leaveRequestId: string, meta?: RequesterMeta | null) => {
+  const requesterMeta = meta ?? (await fetchLeaveRequester(executor, leaveRequestId))
+  const rows: LeaveApprovalRow[] = await executor
     .select()
     .from(approvals)
     .where(and(eq(approvals.requestType, 'LEAVE'), eq(approvals.requestId, leaveRequestId)))
     .orderBy(approvals.stage)
-  return rows.map(mapLeaveApproval)
+  return rows.map((row: LeaveApprovalRow) => mapLeaveApproval(row, requesterMeta))
 }
 
 const handleApprovalError = (c: any, error: unknown) => {
@@ -189,29 +205,32 @@ export function registerLeaveRequestRoutes(app: OpenAPIHono) {
       if (leaveType) conditions.push(eq(leaveRequests.leaveType, leaveType))
       if (requesterId) conditions.push(eq(leaveRequests.requesterId, requesterId))
 
-      const rows =
+      const rows: LeaveRow[] =
         conditions.length === 0
           ? await db.select().from(leaveRequests)
           : await db.select().from(leaveRequests).where(and(...conditions))
 
+      const requesterMeta = await collectRequesterMeta(
+        db,
+        rows.map((row) => ({ requestType: 'LEAVE', requestId: row.id })),
+      )
       const attachmentMap = await fetchAttachmentsForRequests(
         db,
         'LEAVE',
         rows.map((row) => row.id),
       )
 
-      return c.json(
-        await Promise.all(
-          rows.map(async (row) => {
-            const attachments = attachmentMap.get(attachmentKey(row.id)) ?? []
-            const approvals = await fetchLeaveApprovals(db, row.id)
-            return {
-              ...mapLeaveRow(row, attachments),
-              approvals,
-            }
-          }),
-        ),
-      )
+      const serializeRow = async (row: LeaveRow) => {
+        const attachments = attachmentMap.get(attachmentKey(row.id)) ?? []
+        const meta = requesterMeta.get(approvalKey('LEAVE', row.id)) ?? null
+        const approvals = await fetchLeaveApprovals(db, row.id, meta)
+        return {
+          ...mapLeaveRow(row, attachments, meta),
+          approvals,
+        }
+      }
+
+      return c.json(await Promise.all(rows.map((row: LeaveRow) => serializeRow(row))))
     },
   )
 
@@ -261,14 +280,15 @@ export function registerLeaveRequestRoutes(app: OpenAPIHono) {
             requesterId: payload.requesterId,
           })
 
-          const approvals = await fetchLeaveApprovals(tx, row.id)
+          const meta = await fetchLeaveRequester(tx, row.id)
+          const approvals = await fetchLeaveApprovals(tx, row.id, meta)
 
-          return { row, approvals, attachments }
+          return { row, approvals, attachments, meta }
         })
 
         return c.json(
           {
-            ...mapLeaveRow(created.row, created.attachments),
+            ...mapLeaveRow(created.row, created.attachments, created.meta),
             approvals: created.approvals,
           },
           201,
@@ -309,7 +329,8 @@ export function registerLeaveRequestRoutes(app: OpenAPIHono) {
             throw new ApprovalError(404, 'Leave request not found')
           }
 
-          const approvals = await fetchLeaveApprovals(tx, id)
+          const meta = await fetchLeaveRequester(tx, id)
+          const approvals = await fetchLeaveApprovals(tx, id, meta)
           return { request, approvals }
         })
 
@@ -356,7 +377,8 @@ export function registerLeaveRequestRoutes(app: OpenAPIHono) {
             throw new ApprovalError(404, 'Leave request not found')
           }
 
-          const approvals = await fetchLeaveApprovals(tx, id)
+          const meta = await fetchLeaveRequester(tx, id)
+          const approvals = await fetchLeaveApprovals(tx, id, meta)
           return { request, approvals }
         })
 
@@ -391,9 +413,10 @@ export function registerLeaveRequestRoutes(app: OpenAPIHono) {
       if (!row) return c.json({ error: 'Leave request not found' }, 404)
 
       const attachmentMap = await fetchAttachmentsForRequests(db, 'LEAVE', [row.id])
-      const approvals = await fetchLeaveApprovals(db, id)
+      const meta = await fetchLeaveRequester(db, row.id)
+      const approvals = await fetchLeaveApprovals(db, id, meta)
       return c.json({
-        ...mapLeaveRow(row, attachmentMap.get(attachmentKey(row.id)) ?? []),
+        ...mapLeaveRow(row, attachmentMap.get(attachmentKey(row.id)) ?? [], meta),
         approvals,
       })
     },
@@ -416,9 +439,10 @@ export function registerLeaveRequestRoutes(app: OpenAPIHono) {
       const row = await fetchLeaveRequestByUserId(userId)
       if (!row) return c.json({ error: 'This user does not have any Leave Request' }, 404)
       const attachmentMap = await fetchAttachmentsForRequests(db, 'LEAVE', [row.id])
-      const approvals = await fetchLeaveApprovals(db, row.id)
+      const meta = await fetchLeaveRequester(db, row.id)
+      const approvals = await fetchLeaveApprovals(db, row.id, meta)
       return c.json({
-        ...mapLeaveRow(row, attachmentMap.get(attachmentKey(row.id)) ?? []),
+        ...mapLeaveRow(row, attachmentMap.get(attachmentKey(row.id)) ?? [], meta),
         approvals,
       })
     },

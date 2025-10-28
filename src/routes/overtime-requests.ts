@@ -7,6 +7,7 @@ import { z } from '@hono/zod-openapi'
 import { db } from '../db/db'
 import { approvals, employeeLevelEnum, overtimeRequests, requestStatusEnum } from '../db/schema'
 import { ApprovalError, planApprovals, materializeOvertimeApprovals, presentApprovalStatus, approveOvertime, rejectOvertime } from '../lib/approval'
+import { approvalKey, collectRequesterMeta, fetchOvertimeRequester, type RequesterMeta } from '../lib/requester'
 import {
   RequestAttachmentResponse,
   fetchAttachmentsForRequests,
@@ -56,6 +57,9 @@ const OvertimeApprovalResponse = z.object({
   status: ApprovalPresentationStatus,
   comments: z.string().nullable(),
   decidedAt: z.string().datetime().nullable(),
+  requesterId: z.string().uuid().nullable(),
+  requesterName: z.string().nullable(),
+  requesterDepartment: z.string().nullable(),
 })
 
 type OvertimeApprovalResponseType = z.infer<typeof OvertimeApprovalResponse>
@@ -64,6 +68,8 @@ const OvertimeResponse = z
   .object({
     id: z.string().uuid(),
     requesterId: z.string().uuid(),
+    requesterName: z.string().nullable(),
+    requesterDepartment: z.string().nullable(),
     type: z.literal('OVERTIME'),
     status: RequestStatus,
     overtimeDate: z.string().regex(ISO_DATE),
@@ -113,9 +119,15 @@ const normalizeApprovalStatus = (
   status: (typeof requestStatusEnum.enumValues)[number],
 ): OvertimeApprovalResponseType['status'] => presentApprovalStatus(status) as OvertimeApprovalResponseType['status']
 
-const mapOvertimeRow = (row: OvertimeRow, attachments: RequestAttachmentRow[] = []): OvertimeResponseType => ({
+const mapOvertimeRow = (
+  row: OvertimeRow,
+  attachments: RequestAttachmentRow[] = [],
+  meta?: RequesterMeta | null,
+): OvertimeResponseType => ({
   id: row.id,
   requesterId: row.requesterId,
+  requesterName: meta?.requesterName ?? null,
+  requesterDepartment: meta?.requesterDepartment ?? null,
   type: 'OVERTIME',
   status: row.status,
   overtimeDate: asDateString(row.overtimeDate)!,
@@ -130,7 +142,10 @@ const mapOvertimeRow = (row: OvertimeRow, attachments: RequestAttachmentRow[] = 
   approvals: [],
 })
 
-const mapOvertimeApproval = (row: OvertimeApprovalRow): OvertimeApprovalResponseType => ({
+const mapOvertimeApproval = (
+  row: OvertimeApprovalRow,
+  meta?: RequesterMeta | null,
+): OvertimeApprovalResponseType => ({
   id: row.id,
   requestId: row.requestId,
   approverId: row.approverId,
@@ -139,6 +154,9 @@ const mapOvertimeApproval = (row: OvertimeApprovalRow): OvertimeApprovalResponse
   status: normalizeApprovalStatus(row.status),
   comments: row.comments ?? null,
   decidedAt: asDateTimeString(row.decidedAt),
+  requesterId: meta?.requesterId ?? null,
+  requesterName: meta?.requesterName ?? null,
+  requesterDepartment: meta?.requesterDepartment ?? null,
 })
 
 const fetchOvertimeRequestById = async (id: string) => {
@@ -146,13 +164,14 @@ const fetchOvertimeRequestById = async (id: string) => {
   return row ?? null
 }
 
-const fetchOvertimeApprovals = async (executor: any, overtimeRequestId: string) => {
-  const rows = await executor
+const fetchOvertimeApprovals = async (executor: any, overtimeRequestId: string, meta?: RequesterMeta | null) => {
+  const requesterMeta = meta ?? (await fetchOvertimeRequester(executor, overtimeRequestId))
+  const rows: OvertimeApprovalRow[] = await executor
     .select()
     .from(approvals)
     .where(and(eq(approvals.requestId, overtimeRequestId), eq(approvals.requestType, 'OVERTIME')))
     .orderBy(approvals.stage)
-  return rows.map(mapOvertimeApproval)
+  return rows.map((row: OvertimeApprovalRow) => mapOvertimeApproval(row, requesterMeta))
 }
 
 const handleApprovalError = (c: any, error: unknown) => {
@@ -185,28 +204,31 @@ export function registerOvertimeRequestRoutes(app: OpenAPIHono) {
     async (c) => {
       const { status } = c.req.valid('query')
 
-      const rows = status
+      const rows: OvertimeRow[] = status
         ? await db.select().from(overtimeRequests).where(eq(overtimeRequests.status, status))
         : await db.select().from(overtimeRequests)
 
+      const requesterMeta = await collectRequesterMeta(
+        db,
+        rows.map((row) => ({ requestType: 'OVERTIME', requestId: row.id })),
+      )
       const attachmentMap = await fetchAttachmentsForRequests(
         db,
         'OVERTIME',
         rows.map((row) => row.id),
       )
 
-      return c.json(
-        await Promise.all(
-          rows.map(async (row) => {
-            const attachments = attachmentMap.get(attachmentKey(row.id)) ?? []
-            const approvals = await fetchOvertimeApprovals(db, row.id)
-            return {
-              ...mapOvertimeRow(row, attachments),
-              approvals,
-            }
-          }),
-        ),
-      )
+      const serializeRow = async (row: OvertimeRow) => {
+        const attachments = attachmentMap.get(attachmentKey(row.id)) ?? []
+        const meta = requesterMeta.get(approvalKey('OVERTIME', row.id)) ?? null
+        const approvals = await fetchOvertimeApprovals(db, row.id, meta)
+        return {
+          ...mapOvertimeRow(row, attachments, meta),
+          approvals,
+        }
+      }
+
+      return c.json(await Promise.all(rows.map((row: OvertimeRow) => serializeRow(row))))
     },
   )
 
@@ -256,14 +278,15 @@ export function registerOvertimeRequestRoutes(app: OpenAPIHono) {
             requesterId: payload.requesterId,
           })
 
-          const approvalsRows = await fetchOvertimeApprovals(tx, row.id)
+          const meta = await fetchOvertimeRequester(tx, row.id)
+          const approvalsRows = await fetchOvertimeApprovals(tx, row.id, meta)
 
-          return { row, attachments, approvals: approvalsRows }
+          return { row, attachments, approvals: approvalsRows, meta }
         })
 
         return c.json(
           {
-            ...mapOvertimeRow(created.row, created.attachments),
+            ...mapOvertimeRow(created.row, created.attachments, created.meta),
             approvals: created.approvals,
           },
           201,
@@ -304,7 +327,8 @@ export function registerOvertimeRequestRoutes(app: OpenAPIHono) {
             throw new ApprovalError(404, 'Overtime request not found')
           }
 
-          const approvalsRows = await fetchOvertimeApprovals(tx, id)
+          const meta = await fetchOvertimeRequester(tx, id)
+          const approvalsRows = await fetchOvertimeApprovals(tx, id, meta)
           return { request, approvals: approvalsRows }
         })
 
@@ -350,7 +374,8 @@ export function registerOvertimeRequestRoutes(app: OpenAPIHono) {
             throw new ApprovalError(404, 'Overtime request not found')
           }
 
-          const approvalsRows = await fetchOvertimeApprovals(tx, id)
+          const meta = await fetchOvertimeRequester(tx, id)
+          const approvalsRows = await fetchOvertimeApprovals(tx, id, meta)
           return { request, approvals: approvalsRows }
         })
 
@@ -384,9 +409,10 @@ export function registerOvertimeRequestRoutes(app: OpenAPIHono) {
       const row = await fetchOvertimeRequestById(id)
       if (!row) return c.json({ error: 'Overtime request not found' }, 404)
       const attachmentMap = await fetchAttachmentsForRequests(db, 'OVERTIME', [row.id])
-      const approvalsRows = await fetchOvertimeApprovals(db, id)
+      const meta = await fetchOvertimeRequester(db, row.id)
+      const approvalsRows = await fetchOvertimeApprovals(db, id, meta)
       return c.json({
-        ...mapOvertimeRow(row, attachmentMap.get(attachmentKey(row.id)) ?? []),
+        ...mapOvertimeRow(row, attachmentMap.get(attachmentKey(row.id)) ?? [], meta),
         approvals: approvalsRows,
       })
     },

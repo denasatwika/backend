@@ -3,14 +3,9 @@ import { z } from '@hono/zod-openapi'
 import { and, eq, type SQL } from 'drizzle-orm'
 
 import { db } from '../db/db'
-import {
-  approvals,
-  leaveRequests,
-  overtimeRequests,
-  requestStatusEnum,
-  requestTypeEnum,
-} from '../db/schema'
+import { approvals, leaveRequests, overtimeRequests, requestStatusEnum, requestTypeEnum } from '../db/schema'
 import { presentApprovalStatus } from '../lib/approval'
+import { approvalKey, collectRequesterMeta, type RequesterMeta } from '../lib/requester'
 
 const RequestStatus = z.enum(requestStatusEnum.enumValues)
 const ApprovalStatus = z.enum([...requestStatusEnum.enumValues, 'BLOCKED'] as const)
@@ -18,22 +13,25 @@ const RequestType = z.enum(requestTypeEnum.enumValues)
 type RequestTypeValue = (typeof requestTypeEnum.enumValues)[number]
 
 const ApprovalResponse = z.object({
-  id: z.string().uuid(),
-  requestId: z.string().uuid(),
+  id: z.uuid(),
+  requestId: z.uuid(),
   requestType: RequestType,
-  approverId: z.string().uuid(),
+  approverId: z.uuid(),
   approverLevel: z.string(),
   stage: z.number().int(),
   status: ApprovalStatus,
   comments: z.string().nullable(),
-  decidedAt: z.string().datetime().nullable(),
-  createdAt: z.string().datetime().nullable(),
+  decidedAt: z.iso.datetime().nullable(),
+  createdAt: z.iso.datetime().nullable(),
+  requesterId: z.uuid().nullable(),
+  requesterName: z.string().nullable(),
+  requesterDepartment: z.string().nullable(),
 })
 
 const ApprovalListQuery = z.object({
-  approverId: z.string().uuid().optional(),
+  approverId: z.uuid().optional(),
   status: ApprovalStatus.optional(),
-  requestId: z.string().uuid().optional(),
+  requestId: z.uuid().optional(),
   requestType: RequestType.optional(),
 })
 
@@ -50,8 +48,9 @@ const asDateTimeString = (value: Date | string | null | undefined) => {
 
 type ApprovalResponseType = z.infer<typeof ApprovalResponse>
 type ApprovalDbStatus = (typeof requestStatusEnum.enumValues)[number]
+type ApprovalRow = typeof approvals.$inferSelect
 
-const mapApproval = (row: typeof approvals.$inferSelect): ApprovalResponseType => ({
+const mapApproval = (row: ApprovalRow, meta?: RequesterMeta): ApprovalResponseType => ({
   id: row.id,
   requestId: row.requestId,
   requestType: row.requestType,
@@ -62,6 +61,9 @@ const mapApproval = (row: typeof approvals.$inferSelect): ApprovalResponseType =
   comments: row.comments,
   decidedAt: asDateTimeString(row.decidedAt),
   createdAt: asDateTimeString(row.createdAt),
+  requesterId: meta?.requesterId ?? null,
+  requesterName: meta?.requesterName ?? null,
+  requesterDepartment: meta?.requesterDepartment ?? null,
 })
 
 const resolveRequestStatus = async (requestType: RequestTypeValue, requestId: string) => {
@@ -142,7 +144,14 @@ export function registerApprovalRoutes(app: OpenAPIHono) {
         ? await db.select().from(approvals).where(predicate).orderBy(approvals.stage, approvals.createdAt)
         : await db.select().from(approvals).orderBy(approvals.stage, approvals.createdAt)
 
-      return c.json(rows.map(mapApproval))
+      const requesterMeta = await collectRequesterMeta(
+        db,
+        rows.map((row) => ({ requestType: row.requestType, requestId: row.requestId })),
+      )
+
+      return c.json(
+        rows.map((row) => mapApproval(row, requesterMeta.get(approvalKey(row.requestType, row.requestId)))),
+      )
     },
   )
 
@@ -153,7 +162,7 @@ export function registerApprovalRoutes(app: OpenAPIHono) {
       path: '/approvals/{id}',
       tags: ['Approvals'],
       request: {
-        params: z.object({ id: z.string().uuid() }),
+        params: z.object({ id: z.uuid() }),
         body: { required: true, content: { 'application/json': { schema: ApprovalDecision } } },
       },
       responses: {
@@ -181,7 +190,15 @@ export function registerApprovalRoutes(app: OpenAPIHono) {
         .returning()
 
       await syncRequestStatus(existing.requestType, existing.requestId)
-      return c.json(mapApproval(updated))
+      const requesterMeta = await collectRequesterMeta(db, [
+        { requestType: updated.requestType, requestId: updated.requestId },
+      ])
+      return c.json(
+        mapApproval(
+          updated,
+          requesterMeta.get(approvalKey(updated.requestType, updated.requestId)),
+        ),
+      )
     },
   )
 }
