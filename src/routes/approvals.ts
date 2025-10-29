@@ -3,8 +3,23 @@ import { z } from '@hono/zod-openapi'
 import { and, eq, type SQL } from 'drizzle-orm'
 
 import { db } from '../db/db'
-import { approvals, leaveRequests, overtimeRequests, requestStatusEnum, requestTypeEnum } from '../db/schema'
+import {
+  approvals,
+  employees,
+  leaveRequests,
+  overtimeRequests,
+  requestStatusEnum,
+  requestTypeEnum,
+  wallets,
+} from '../db/schema'
 import { presentApprovalStatus } from '../lib/approval'
+import {
+  decisionDomain,
+  decisionTypes,
+  hashComments,
+  issueApprovalChallenge,
+  verifyApprovalSignature,
+} from '../lib/approval-signature'
 import { approvalKey, collectRequesterMeta, type RequesterMeta } from '../lib/requester'
 
 const RequestStatus = z.enum(requestStatusEnum.enumValues)
@@ -21,12 +36,20 @@ const ApprovalResponse = z.object({
   stage: z.number().int(),
   status: ApprovalStatus,
   comments: z.string().nullable(),
+  commentsHash: z.string().nullable(),
+  signature: z.string().nullable(),
+  signatureR: z.string().nullable(),
+  signatureS: z.string().nullable(),
+  signatureV: z.number().int().nullable(),
+  signedAt: z.iso.datetime().nullable(),
   decidedAt: z.iso.datetime().nullable(),
   createdAt: z.iso.datetime().nullable(),
   requesterId: z.uuid().nullable(),
   requesterName: z.string().nullable(),
   requesterDepartment: z.string().nullable(),
 })
+
+const hexString = z.string().regex(/^0x[0-9a-fA-F]+$/)
 
 const ApprovalListQuery = z.object({
   approverId: z.uuid().optional(),
@@ -35,9 +58,49 @@ const ApprovalListQuery = z.object({
   requestType: RequestType.optional(),
 })
 
-const ApprovalDecision = z.object({
-  status: z.enum(['APPROVED', 'REJECTED']),
+const TypedDataDomainSchema = z.object({
+  name: z.string(),
+  version: z.string(),
+  chainId: z.number().int(),
+  verifyingContract: z.string(),
+})
+
+const TypedDataTypeEntry = z.object({
+  name: z.string(),
+  type: z.string(),
+})
+
+const TypedDataSchema = z.record(z.string(), TypedDataTypeEntry.array())
+
+const DecisionMessageSchema = z.object({
+  approvalId: z.string(),
+  requestType: RequestType,
+  decision: z.string(),
+  commentsHash: hexString,
+  signer: z.string(),
+  issuedAt: z.number().int(),
+  expiresAt: z.number().int(),
+  nonce: hexString,
+})
+
+const ApprovalChallengeResponse = z.object({
+  approvalId: z.uuid(),
+  approverId: z.uuid(),
+  requestType: RequestType,
+  walletAddress: z.string(),
+  domain: TypedDataDomainSchema,
+  types: TypedDataSchema,
+  message: DecisionMessageSchema,
+  nonce: hexString,
+  issuedAt: z.number().int(),
+  expiresAt: z.number().int(),
+})
+
+const ApprovalDecisionRequest = z.object({
+  decision: z.enum(['APPROVED', 'REJECTED']),
   comments: z.string().max(2000).optional(),
+  signature: z.string().regex(/^0x[a-fA-F0-9]{130}$/),
+  nonce: hexString,
 })
 
 const asDateTimeString = (value: Date | string | null | undefined) => {
@@ -59,6 +122,12 @@ const mapApproval = (row: ApprovalRow, meta?: RequesterMeta): ApprovalResponseTy
   stage: row.stage,
   status: presentApprovalStatus(row.status) as ApprovalResponseType['status'],
   comments: row.comments,
+  commentsHash: row.commentsHash ?? null,
+  signature: row.signature ?? null,
+  signatureR: row.signatureR ?? null,
+  signatureS: row.signatureS ?? null,
+  signatureV: row.signatureV ?? null,
+  signedAt: asDateTimeString(row.signedAt),
   decidedAt: asDateTimeString(row.decidedAt),
   createdAt: asDateTimeString(row.createdAt),
   requesterId: meta?.requesterId ?? null,
@@ -155,6 +224,98 @@ export function registerApprovalRoutes(app: OpenAPIHono) {
     },
   )
 
+  app.openapi(
+    {
+      method: 'get',
+      path: '/approvals/{id}/challenge',
+      tags: ['Approvals'],
+      request: {
+        params: z.object({ id: z.uuid() }),
+      },
+      responses: {
+        200: {
+          description: 'Challenge issued',
+          content: { 'application/json': { schema: ApprovalChallengeResponse } },
+        },
+        403: { description: 'Forbidden' },
+        404: { description: 'Not found' },
+        409: { description: 'Approval not pending or wallet missing' },
+      },
+    },
+    async (c) => {
+      const { id } = c.req.valid('param')
+
+      const [existing] = await db.select().from(approvals).where(eq(approvals.id, id))
+      if (!existing) return c.json({ error: 'Approval not found' }, 404)
+      if (existing.status !== 'PENDING') return c.json({ error: 'Approval not pending' }, 409)
+
+      const [approver] = await db
+        .select({
+          id: employees.id,
+          isActive: employees.isActive,
+          role: employees.role,
+        })
+        .from(employees)
+        .where(eq(employees.id, existing.approverId))
+
+      if (!approver) return c.json({ error: 'Approver not found' }, 404)
+      if (!approver.isActive) return c.json({ error: 'Approver inactive' }, 403)
+      if (approver.role !== 'APPROVER' && approver.role !== 'ADMIN') {
+        return c.json({ error: 'Approver not permitted' }, 403)
+      }
+
+      const [primaryWallet] = await db
+        .select({ address: wallets.address })
+        .from(wallets)
+        .where(
+          and(
+            eq(wallets.employeeId, existing.approverId),
+            eq(wallets.isPrimary, true),
+            eq(wallets.isVerified, true),
+          ),
+        )
+        .limit(1)
+
+      if (!primaryWallet) {
+        return c.json({ error: 'Approver primary verified wallet not found' }, 409)
+      }
+
+      const walletAddress = primaryWallet.address.toLowerCase()
+
+      try {
+        const challenge = await issueApprovalChallenge(db, {
+          walletAddress,
+          approvalId: existing.id,
+          requestType: existing.requestType,
+        })
+
+        return c.json(
+          ApprovalChallengeResponse.parse({
+            approvalId: existing.id,
+            approverId: existing.approverId,
+            requestType: existing.requestType,
+            walletAddress,
+            domain: decisionDomain,
+            types: decisionTypes,
+            message: {
+              ...challenge.message,
+              issuedAt: Number(challenge.message.issuedAt),
+              expiresAt: Number(challenge.message.expiresAt),
+            },
+            nonce: challenge.nonce,
+            issuedAt: challenge.issuedAt,
+            expiresAt: challenge.expiresAt,
+          }),
+        )
+      } catch (error) {
+        if (error instanceof Error) {
+          return c.json({ error: error.message }, 500)
+        }
+        return c.json({ error: 'Unable to issue challenge' }, 500)
+      }
+    },
+  )
+
   // Records an approver decision and syncs the parent request status.
   app.openapi(
     {
@@ -163,42 +324,106 @@ export function registerApprovalRoutes(app: OpenAPIHono) {
       tags: ['Approvals'],
       request: {
         params: z.object({ id: z.uuid() }),
-        body: { required: true, content: { 'application/json': { schema: ApprovalDecision } } },
+        body: { required: true, content: { 'application/json': { schema: ApprovalDecisionRequest } } },
       },
       responses: {
         200: { description: 'Approval updated', content: { 'application/json': { schema: ApprovalResponse } } },
         404: { description: 'Approval not found' },
+        403: { description: 'Forbidden' },
         409: { description: 'Approval already decided' },
+        422: { description: 'Signature invalid' },
       },
     },
     async (c) => {
       const { id } = c.req.valid('param')
-      const payload = ApprovalDecision.parse(await c.req.json())
+      const payload = ApprovalDecisionRequest.parse(await c.req.json())
 
       const [existing] = await db.select().from(approvals).where(eq(approvals.id, id))
       if (!existing) return c.json({ error: 'Approval not found' }, 404)
       if (existing.status !== 'PENDING') return c.json({ error: 'Approval already decided' }, 409)
 
+      const [approver] = await db
+        .select({
+          id: employees.id,
+          isActive: employees.isActive,
+          role: employees.role,
+        })
+        .from(employees)
+        .where(eq(employees.id, existing.approverId))
+
+      if (!approver) return c.json({ error: 'Approver not found' }, 404)
+      if (!approver.isActive) return c.json({ error: 'Approver inactive' }, 403)
+      if (approver.role !== 'APPROVER' && approver.role !== 'ADMIN') {
+        return c.json({ error: 'Approver not permitted' }, 403)
+      }
+
+      const [walletRow] = await db
+        .select({
+          address: wallets.address,
+        })
+        .from(wallets)
+        .where(
+          and(
+            eq(wallets.employeeId, existing.approverId),
+            eq(wallets.isPrimary, true),
+            eq(wallets.isVerified, true),
+          ),
+        )
+        .limit(1)
+
+      if (!walletRow) {
+        return c.json({ error: 'Approver wallet not registered' }, 409)
+      }
+
+      const walletAddress = walletRow.address.toLowerCase() as `0x${string}`
+
+      let verification
+      try {
+        verification = await verifyApprovalSignature(db, {
+          walletAddress,
+          approvalId: existing.id,
+          requestType: existing.requestType,
+          decision: payload.decision,
+          comments: payload.comments,
+          signature: payload.signature as `0x${string}`,
+          nonce: payload.nonce as `0x${string}`,
+        })
+      } catch (error) {
+        if (error instanceof Error) {
+          return c.json({ error: error.message }, 422)
+        }
+        return c.json({ error: 'Invalid signature' }, 422)
+      }
+
+      const now = new Date()
+      const commentsHash = verification.commentsHash
+      const { r, s, v } = verification.signature
+
       const [updated] = await db
         .update(approvals)
         .set({
-          status: payload.status,
+          status: payload.decision,
           comments: payload.comments ?? null,
-          decidedAt: new Date(),
+          commentsHash,
+          signature: payload.signature,
+          signatureR: r,
+          signatureS: s,
+          signatureV: v,
+          signedAt: now,
+          decidedAt: now,
         })
-        .where(eq(approvals.id, id))
+        .where(and(eq(approvals.id, id), eq(approvals.status, 'PENDING')))
         .returning()
+
+      if (!updated) {
+        return c.json({ error: 'Approval already decided' }, 409)
+      }
 
       await syncRequestStatus(existing.requestType, existing.requestId)
       const requesterMeta = await collectRequesterMeta(db, [
         { requestType: updated.requestType, requestId: updated.requestId },
       ])
-      return c.json(
-        mapApproval(
-          updated,
-          requesterMeta.get(approvalKey(updated.requestType, updated.requestId)),
-        ),
-      )
+      return c.json(mapApproval(updated, requesterMeta.get(approvalKey(updated.requestType, updated.requestId))))
     },
   )
 }

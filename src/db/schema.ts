@@ -202,6 +202,12 @@ export const approvals = pgTable('approvals', {
     stage: integer('stage').notNull(), // 1, 2, 3
     status: requestStatusEnum('status').notNull().default('PENDING'),
     comments: text('comments'),
+    commentsHash: varchar('comments_hash', { length: 66 }),
+    signature: text('signature'),
+    signatureR: varchar('signature_r', { length: 66 }),
+    signatureS: varchar('signature_s', { length: 66 }),
+    signatureV: integer('signature_v'),
+    signedAt: timestamp('signed_at', { withTimezone: true }),
     decidedAt: timestamp('decided_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow(),
 }, (t) => [
