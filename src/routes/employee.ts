@@ -7,6 +7,7 @@ import { z } from '@hono/zod-openapi'
 
 import { db } from '../db/db'
 import { departments, employees, employmentTypeEnum, employeeLevelEnum, employeeRoleEnum } from '../db/schema'
+import { presentEmployeeRole } from '../lib/employee'
 
 type EmployeeRow = InferSelectModel<typeof employees>
 
@@ -52,7 +53,7 @@ const mapEmployee = (row: EmployeeRow) => ({
   phone: row.phone,
   employmentType: row.employmentType,
   level: row.level,
-  role: row.role,
+  role: presentEmployeeRole(row.role),
   departmentId: row.departmentId,
   isActive: row.isActive,
   createdAt: row.createdAt ? row.createdAt.toISOString() : null,

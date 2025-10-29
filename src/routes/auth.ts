@@ -9,6 +9,7 @@ import { verifyMessage } from 'viem'
 
 import { db } from '../db/db'
 import { authNonces, wallets, employees, departments } from '../db/schema' // <- add departments
+import { derivePrimaryRole, deriveRoles } from '../lib/employee'
 
 const COOKIE_NAME = 'access_token'
 const JWT_SECRET = new TextEncoder().encode(Bun.env.JWT_SECRET ?? 'dev-secret')
@@ -29,18 +30,24 @@ const LoginBodySchema = z.object({
     signature: SignatureSchema,
 }).openapi('AuthLogin')
 
-const LoginResponseSchema = z.object({ ok: z.literal(true) })
+const RoleEnum = z.enum(['user', 'approver', 'admin'])
 
-// Expanded session payload: add name & department (string), keep backward-compat optional/null
+const SessionUserSchema = z.object({
+    id: z.string(),                                  // employee id
+    address: z.string(),
+    roles: z.array(RoleEnum).nonempty(),
+    primaryRole: RoleEnum,
+    name: z.string().nullable().optional(),
+    department: z.string().nullable().optional(),
+})
+
+const LoginResponseSchema = z.object({
+    ok: z.literal(true),
+    user: SessionUserSchema.optional(),
+})
+
 const SessionResponseSchema = z.object({
-    user: z.object({
-        id: z.string(),                                  // employee id
-        address: z.string(),
-        role: z.enum(['requester', 'approver']),
-        name: z.string().nullable().optional(),
-        department: z.string().nullable().optional(),
-        // If you later want code, add: departmentCode: z.string().nullable().optional(),
-    }),
+    user: SessionUserSchema,
 })
 const LogoutResponseSchema = z.object({ ok: z.literal(true) })
 const ErrorResponseSchema = z.object({ error: z.string() })
@@ -60,6 +67,38 @@ async function verifyJwt<T>(token: string) {
     return payload as T
 }
 const normaliseAddress = (value: string) => value.trim().toLowerCase()
+
+type SessionUser = z.infer<typeof SessionUserSchema>
+
+const buildSessionUser = async (employeeId: string, address: string): Promise<SessionUser | null> => {
+    const row = await db
+        .select({
+            id: employees.id,
+            role: employees.role,
+            fullName: employees.fullName,
+            departmentName: departments.name,
+            departmentCode: departments.code,
+        })
+        .from(employees)
+        .leftJoin(departments, eq(departments.id, employees.departmentId))
+        .where(eq(employees.id, employeeId))
+        .limit(1)
+        .then((rows) => rows[0])
+
+    if (!row) return null
+
+    const roles = deriveRoles(row.role)
+    const primaryRole = derivePrimaryRole(row.role)
+
+    return {
+        id: row.id,
+        address,
+        roles,
+        primaryRole,
+        name: row.fullName ?? null,
+        department: row.departmentName ?? null,
+    }
+}
 
 export function registerAuthRoutes(app: OpenAPIHono) {
     // --- GET /auth/nonce (unchanged logic; keep primary+verified requirement) ---
@@ -111,6 +150,7 @@ export function registerAuthRoutes(app: OpenAPIHono) {
                 401: { description: 'Nonce missing or signature invalid', content: { 'application/json': { schema: ErrorResponseSchema } } },
                 403: { description: 'Wallet not active', content: { 'application/json': { schema: ErrorResponseSchema } } },
                 404: { description: 'Wallet not Registered', content: { 'application/json': { schema: ErrorResponseSchema } } },
+                500: { description: 'Session build failed', content: { 'application/json': { schema: ErrorResponseSchema } } },
             },
         },
         async (c) => {
@@ -159,6 +199,11 @@ export function registerAuthRoutes(app: OpenAPIHono) {
                 return c.json<ErrorResponse, 403>({ error: 'Employee inactive' }, 403)
             }
 
+            const sessionUser = await buildSessionUser(emp.id, address)
+            if (!sessionUser) {
+                return c.json<ErrorResponse, 500>({ error: 'Unable to build session' }, 500)
+            }
+
             // Force sub to employee id ONLY
             const token = await signJwt({ sub: emp.id, address })
 
@@ -170,7 +215,7 @@ export function registerAuthRoutes(app: OpenAPIHono) {
                 maxAge: 60 * 60 * 24,
             })
 
-            return c.json<LoginResponse, 200>({ ok: true }, 200)
+            return c.json<LoginResponse, 200>({ ok: true, user: sessionUser }, 200)
         },
     )
 
@@ -192,34 +237,10 @@ export function registerAuthRoutes(app: OpenAPIHono) {
             try {
                 const payload = await verifyJwt<{ sub: string; address: string }>(token)
 
-                const row = await db
-                    .select({
-                        id: employees.id,
-                        level: employees.level,
-                        fullName: employees.fullName,
-                        departmentName: departments.name,
-                        departmentCode: departments.code,
-                    })
-                    .from(employees)
-                    .leftJoin(departments, eq(departments.id, employees.departmentId))
-                    .where(eq(employees.id, payload.sub))
-                    .limit(1)
-                    .then((rows) => rows[0])
+                const sessionUser = await buildSessionUser(payload.sub, payload.address)
+                if (!sessionUser) return c.json<ErrorResponse, 401>({ error: 'Invalid session' }, 401)
 
-                if (!row) return c.json<ErrorResponse, 401>({ error: 'Invalid session' }, 401)
-
-                const role = row.level === 'EMPLOYEE' ? 'requester' : 'approver' as const
-
-                return c.json<SessionResponse, 200>({
-                    user: {
-                        id: row.id,
-                        address: payload.address,
-                        role,
-                        name: row.fullName ?? null,
-                        department: row.departmentName ?? null, // frontend’s existing field
-                        // If you decide to expose code too, you can add departmentCode here (and in zod)
-                    },
-                }, 200)
+                return c.json<SessionResponse, 200>({ user: sessionUser }, 200)
             } catch {
                 return c.json<ErrorResponse, 401>({ error: 'Invalid session' }, 401)
             }
