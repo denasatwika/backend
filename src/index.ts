@@ -3,26 +3,28 @@ import { OpenAPIHono } from '@hono/zod-openapi'
 import { Scalar } from '@scalar/hono-api-reference'
 import { cors } from 'hono/cors'
 
-// route registrars (keep your existing ones)
+import { getEnv } from './config/env'
+import { registerErrorHandler } from './middleware/error-handler'
 import { registerDepartmentRoutes } from './routes/department'
 import { registerEmployeeRoutes } from './routes/employee'
 import { registerWalletRoutes } from './routes/wallet'
 import { registerRequestRoutes } from './routes/requests'
-import { registerAuthRoutes } from './routes/auth' // <-- new
+import { registerAuthRoutes } from './routes/auth'
 import { registerOvertimeRequestRoutes } from './routes/overtime-requests'
 import { registerLeaveRequestRoutes } from './routes/leave-requests'
 import { registerApprovalRoutes } from './routes/approvals'
 import { registerUploadRoutes } from './routes/uploads'
 import { registerAdminDashboardRoutes } from './routes/admin-dashboard'
 
+const env = getEnv()
+
 const app = new OpenAPIHono()
 
-// CORS (frontend and backend are on different origins/ports)
 app.use(
   '*',
   cors({
     origin: (origin) => {
-      const allowed = new Set([Bun.env.APP_ORIGIN ?? 'http://localhost:3000'])
+      const allowed = new Set([env.APP_ORIGIN ?? 'http://localhost:3000'])
       return origin && allowed.has(origin) ? origin : ''
     },
     credentials: true,
@@ -31,25 +33,24 @@ app.use(
   }),
 )
 
-// OpenAPI: security scheme
+registerErrorHandler(app)
+
 app.openAPIRegistry.registerComponent('securitySchemes', 'bearerAuth', {
   type: 'http',
   scheme: 'bearer',
   bearerFormat: 'JWT',
 })
 
-// OpenAPI: document route
 app.doc('/openapi.json', {
   openapi: '3.1.0',
   info: { title: 'MyBaliola', version: '1.0.0' },
   servers: [
     {
-      // this should point to the API, not the Next app
-      url: Bun.env.API_BASE_URL ?? `http://localhost:${Bun.env.PORT ?? 8787}`,
+      url: env.API_BASE_URL ?? `http://localhost:${env.PORT ?? 8787}`,
     },
   ],
   tags: [
-    { name: 'Auth' },                // <-- new tag group
+    { name: 'Auth' },
     { name: 'Employees' },
     { name: 'Departments' },
     { name: 'Wallets' },
@@ -68,19 +69,17 @@ app.doc('/openapi.json', {
   ],
 })
 
-// Scalar docs UI
 app.get(
   '/docs',
   Scalar({
-    url: '/openapi.json',  // or whatever your OpenAPI JSON endpoint is
+    url: '/openapi.json',
     theme: 'deepSpace',
   })
 )
 
 app.get('/', (c) => c.text('Login Wallet API is up'))
 
-// Mount routes
-registerAuthRoutes(app)         // <-- mount auth first or anywhere you like
+registerAuthRoutes(app)
 registerEmployeeRoutes(app)
 registerDepartmentRoutes(app)
 registerWalletRoutes(app)
@@ -91,8 +90,7 @@ registerApprovalRoutes(app)
 registerAdminDashboardRoutes(app)
 registerUploadRoutes(app)
 
-// Bun server export (for Bun.serve)
 export default {
-  port: Number(Bun.env.PORT ?? 8787),
+  port: env.PORT,
   fetch: app.fetch,
 }

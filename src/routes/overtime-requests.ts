@@ -14,7 +14,7 @@ import {
   linkAttachments,
   mapAttachmentRow,
   type RequestAttachmentRow,
-} from './attachment-utils'
+} from '../lib/attachment-utils'
 
 type OvertimeRow = typeof overtimeRequests.$inferSelect
 type OvertimeApprovalRow = typeof approvals.$inferSelect

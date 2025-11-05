@@ -18,7 +18,7 @@ import {
   fetchAttachmentsForRequests,
   mapAttachmentRow,
   type RequestAttachmentRow,
-} from './attachment-utils'
+} from '../lib/attachment-utils'
 import { presentApprovalStatus } from '../lib/approval'
 import { approvalKey, collectRequesterMeta, type RequesterMeta } from '../lib/requester'
 

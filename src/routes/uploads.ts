@@ -5,7 +5,7 @@ import { fileTypeFromBuffer } from 'file-type'
 import { db } from '../db/db'
 import { requestAttachments } from '../db/schema'
 import { uploadToPinata } from '../lib/pinata'
-import { RequestAttachmentResponse, mapAttachmentRow } from './attachment-utils'
+import { RequestAttachmentResponse, mapAttachmentRow } from '../lib/attachment-utils'
 
 const ALLOWED_MIME = new Set([
   'application/pdf',
