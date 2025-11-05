@@ -87,14 +87,28 @@ export async function linkAttachments(
   params: {
     requestType: RequestTypeValue
     requestId: string
-    attachmentIds: readonly string[]
+    attachmentIds: readonly (string | { id?: string | null })[]
     requesterId: string
   },
 ): Promise<RequestAttachmentRow[]> {
-  const { attachmentIds } = params
-  if (!attachmentIds.length) return []
+  const normalizeIds = (values: readonly (string | { id?: string | null })[]) => {
+    const ids: string[] = []
+    for (const value of values) {
+      if (typeof value === 'string') {
+        ids.push(value)
+        continue
+      }
+      if (value && typeof value === 'object' && value.id && typeof value.id === 'string') {
+        ids.push(value.id)
+      }
+    }
+    return ids
+  }
 
-  const uniqueIds = Array.from(new Set(attachmentIds))
+  const normalizedIds = normalizeIds(params.attachmentIds)
+  if (!normalizedIds.length) return []
+
+  const uniqueIds = Array.from(new Set(normalizedIds))
 
   const rows = await tx
     .select()
@@ -127,10 +141,16 @@ export async function linkAttachments(
     })
     .where(inArray(requestAttachments.id, uniqueIds))
 
-  return tx
+  const updatedRows = await tx
     .select()
     .from(requestAttachments)
     .where(inArray(requestAttachments.id, uniqueIds))
+
+  if (updatedRows.length !== uniqueIds.length) {
+    throw new Error('Failed to link all attachments to the request')
+  }
+
+  return updatedRows
 }
 
 export async function replaceAttachments(
@@ -155,7 +175,21 @@ export async function replaceAttachments(
       )
   }
 
-  const targetIds = Array.from(new Set(attachmentIds))
+  const normalizeIds = (values: readonly (string | { id?: string | null })[]) => {
+    const ids: string[] = []
+    for (const value of values) {
+      if (typeof value === 'string') {
+        ids.push(value)
+        continue
+      }
+      if (value && typeof value === 'object' && typeof value.id === 'string') {
+        ids.push(value.id)
+      }
+    }
+    return ids
+  }
+
+  const targetIds = Array.from(new Set(normalizeIds(attachmentIds)))
 
   const current = await tx
     .select()

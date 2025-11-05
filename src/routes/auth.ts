@@ -18,17 +18,15 @@ const USE_SECURE_COOKIE = Bun.env.NODE_ENV === 'production'
 const AddressSchema = z.string().regex(/^0x[a-fA-F0-9]{40}$/)
 const SignatureSchema = z.string().regex(/^0x[a-fA-F0-9]{130}$/)
 
-const NonceQuerySchema = z.object({ address: AddressSchema })
-const NonceResponseSchema = z.object({
-    address: z.string(),
-    nonce: z.string(),
-    expiresAt: z.string().datetime(),
-})
+const LOGIN_CHALLENGE_TTL_MS = Number(Bun.env.AUTH_LOGIN_TTL ?? 5 * 60 * 1000)
 
-const LoginBodySchema = z.object({
-    address: AddressSchema,
-    signature: SignatureSchema,
-}).openapi('AuthLogin')
+const LoginRequestSchema = z
+    .object({
+        address: AddressSchema,
+        nonce: z.string().optional(),
+        signature: SignatureSchema.optional(),
+    })
+    .openapi('AuthLoginRequest')
 
 const RoleEnum = z.enum(['user', 'approver', 'admin'])
 
@@ -41,10 +39,21 @@ const SessionUserSchema = z.object({
     department: z.string().nullable().optional(),
 })
 
-const LoginResponseSchema = z.object({
-    ok: z.literal(true),
-    user: SessionUserSchema.optional(),
+const LoginChallengeResponseSchema = z.object({
+    stage: z.literal('CHALLENGE'),
+    address: AddressSchema,
+    nonce: z.string(),
+    message: z.string(),
+    expiresAt: z.string().datetime(),
 })
+
+const LoginSessionResponseSchema = z.object({
+    stage: z.literal('SESSION'),
+    ok: z.literal(true),
+    user: SessionUserSchema,
+})
+
+const LoginResponseSchema = z.union([LoginChallengeResponseSchema, LoginSessionResponseSchema])
 
 const SessionResponseSchema = z.object({
     user: SessionUserSchema,
@@ -52,8 +61,7 @@ const SessionResponseSchema = z.object({
 const LogoutResponseSchema = z.object({ ok: z.literal(true) })
 const ErrorResponseSchema = z.object({ error: z.string() })
 
-type NonceResponse = z.infer<typeof NonceResponseSchema>
-type LoginBody = z.infer<typeof LoginBodySchema>
+type LoginRequest = z.infer<typeof LoginRequestSchema>
 type LoginResponse = z.infer<typeof LoginResponseSchema>
 type SessionResponse = z.infer<typeof SessionResponseSchema>
 type LogoutResponse = z.infer<typeof LogoutResponseSchema>
@@ -101,51 +109,15 @@ const buildSessionUser = async (employeeId: string, address: string): Promise<Se
 }
 
 export function registerAuthRoutes(app: OpenAPIHono) {
-    // --- GET /auth/nonce (unchanged logic; keep primary+verified requirement) ---
-    app.openapi(
-        {
-            method: 'get',
-            path: '/auth/nonce',
-            tags: ['Auth'],
-            request: { query: NonceQuerySchema },
-            responses: {
-                200: { description: 'Nonce generated', content: { 'application/json': { schema: NonceResponseSchema } } },
-                400: { description: 'Invalid address', content: { 'application/json': { schema: ErrorResponseSchema } } },
-                403: { description: 'Wallet not allowed', content: { 'application/json': { schema: ErrorResponseSchema } } },
-            },
-        },
-        async (c) => {
-            const { address: raw } = c.req.valid('query')
-            const address = normaliseAddress(raw)
-
-            const wallet = await db.query.wallets.findFirst({ where: eq(wallets.address, address) })
-            if (!wallet || !wallet.isVerified || !wallet.isPrimary) {
-                return c.json<ErrorResponse, 403>({ error: 'Wallet not allowed' }, 403)
-            }
-
-            const nonce = `Sign to login: ${randomUUID()} @ ${Date.now()}`
-            const expiresAt = new Date(Date.now() + 5 * 60 * 1000)
-
-            await db.insert(authNonces).values({
-                walletAddress: address,
-                nonce,
-                message: nonce,
-                expiresAt,
-            })
-
-            return c.json<NonceResponse, 200>({ address, nonce, expiresAt: expiresAt.toISOString() }, 200)
-        },
-    )
-
-    // --- POST /auth/login (harden: sub = employeeId only) ---
+    // --- POST /auth/login ---
     app.openapi(
         {
             method: 'post',
             path: '/auth/login',
             tags: ['Auth'],
-            request: { body: { required: true, content: { 'application/json': { schema: LoginBodySchema } } } },
+            request: { body: { required: true, content: { 'application/json': { schema: LoginRequestSchema } } } },
             responses: {
-                200: { description: 'Login successful', content: { 'application/json': { schema: LoginResponseSchema } } },
+                200: { description: 'Login step response', content: { 'application/json': { schema: LoginResponseSchema } } },
                 400: { description: 'Invalid payload', content: { 'application/json': { schema: ErrorResponseSchema } } },
                 401: { description: 'Nonce missing or signature invalid', content: { 'application/json': { schema: ErrorResponseSchema } } },
                 403: { description: 'Wallet not active', content: { 'application/json': { schema: ErrorResponseSchema } } },
@@ -154,42 +126,72 @@ export function registerAuthRoutes(app: OpenAPIHono) {
             },
         },
         async (c) => {
-            const { address: raw, signature } = c.req.valid('json')
-            const address = normaliseAddress(raw)
+            const payload = LoginRequestSchema.parse(await c.req.json())
+            const address = normaliseAddress(payload.address)
+
+            const wallet = await db.query.wallets.findFirst({ where: eq(wallets.address, address) })
+            if (!wallet || !wallet.isVerified || !wallet.isPrimary) {
+                return c.json<ErrorResponse, 403>({ error: 'Wallet not allowed' }, 403)
+            }
+
+            if (!wallet.employeeId) {
+                return c.json<ErrorResponse, 403>({ error: 'Wallet not linked to an employee' }, 403)
+            }
+
+            if (!payload.signature || !payload.nonce) {
+                const nonceValue = randomUUID()
+                const message = `Sign to login: ${nonceValue} @ ${Date.now()}`
+                const expiresAt = new Date(Date.now() + LOGIN_CHALLENGE_TTL_MS)
+
+                await db.insert(authNonces).values({
+                    id: randomUUID(),
+                    walletAddress: address,
+                    nonce: nonceValue,
+                    message,
+                    expiresAt,
+                })
+
+                return c.json<LoginResponse, 200>({
+                    stage: 'CHALLENGE',
+                    address,
+                    nonce: nonceValue,
+                    message,
+                    expiresAt: expiresAt.toISOString(),
+                })
+            }
+
             const now = new Date()
 
-            const nonce = await db
+            const nonceRow = await db
                 .select()
                 .from(authNonces)
-                .where(and(eq(authNonces.walletAddress, address), isNull(authNonces.usedAt), gt(authNonces.expiresAt, now)))
+                .where(
+                    and(
+                        eq(authNonces.walletAddress, address),
+                        eq(authNonces.nonce, payload.nonce),
+                        isNull(authNonces.usedAt),
+                        gt(authNonces.expiresAt, now),
+                    ),
+                )
                 .orderBy(desc(authNonces.createdAt))
                 .limit(1)
                 .then((rows) => rows[0])
 
-            if (!nonce) {
+            if (!nonceRow) {
                 return c.json<ErrorResponse, 401>({ error: 'Nonce missing or expired' }, 401)
             }
 
             const signatureValid = await verifyMessage({
                 address: address as `0x${string}`,
-                message: nonce.message,
-                signature: signature as `0x${string}`,
+                message: nonceRow.message,
+                signature: payload.signature as `0x${string}`,
             }).catch(() => false)
 
             if (!signatureValid) {
                 return c.json<ErrorResponse, 401>({ error: 'Signature invalid' }, 401)
             }
 
-            await db.update(authNonces).set({ usedAt: new Date() }).where(eq(authNonces.id, nonce.id))
-
-            // Wallet must be verified + primary + linked to an ACTIVE employee
-            const wallet = await db.query.wallets.findFirst({ where: eq(wallets.address, address) })
-            if (!wallet || !wallet.isVerified || !wallet.isPrimary) {
-                return c.json<ErrorResponse, 403>({ error: 'Wallet not active' }, 403)
-            }
-            if (!wallet.employeeId) {
-                return c.json<ErrorResponse, 403>({ error: 'Wallet not linked to an employee' }, 403)
-            }
+            await db.update(authNonces).set({ usedAt: new Date() }).where(eq(authNonces.id, nonceRow.id))
 
             const emp = await db.query.employees.findFirst({
                 where: eq(employees.id, wallet.employeeId),
@@ -204,7 +206,6 @@ export function registerAuthRoutes(app: OpenAPIHono) {
                 return c.json<ErrorResponse, 500>({ error: 'Unable to build session' }, 500)
             }
 
-            // Force sub to employee id ONLY
             const token = await signJwt({ sub: emp.id, address })
 
             setCookie(c, COOKIE_NAME, token, {
@@ -215,7 +216,11 @@ export function registerAuthRoutes(app: OpenAPIHono) {
                 maxAge: 60 * 60 * 24,
             })
 
-            return c.json<LoginResponse, 200>({ ok: true, user: sessionUser }, 200)
+            return c.json<LoginResponse, 200>({
+                stage: 'SESSION',
+                ok: true,
+                user: sessionUser,
+            })
         },
     )
 
