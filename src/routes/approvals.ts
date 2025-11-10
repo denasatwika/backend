@@ -21,6 +21,16 @@ import {
   verifyApprovalSignature,
 } from '../lib/approval-signature'
 import { approvalKey, collectRequesterMeta, type RequesterMeta } from '../lib/requester'
+import { MetaTransactionService } from '../services/meta-transaction.service'
+import {
+  MetaPrepareResponseSchema,
+  MetaSubmitRequestSchema,
+  MetaSubmitResponseSchema,
+} from '../controllers/meta.controller'
+import { getChainConfig } from '../config/chain'
+import { DomainError } from '../types/errors'
+import { encodeCollectApproval } from '../lib/chain/encode'
+import { ensureWalletAllowed } from '../lib/wallet-auth'
 
 const RequestStatus = z.enum(requestStatusEnum.enumValues)
 const ApprovalStatus = z.enum([...requestStatusEnum.enumValues, 'BLOCKED'] as const)
@@ -50,6 +60,19 @@ const ApprovalResponse = z.object({
 })
 
 const hexString = z.string().regex(/^0x[0-9a-fA-F]+$/)
+const bytes32Schema = z
+  .string()
+  .regex(/^0x[0-9a-fA-F]{64}$/, 'Expected 32-byte hex string with 0x prefix')
+
+const approvalRoleValues = ['SUPERVISOR', 'CHIEF', 'HR'] as const
+const ApprovalRoleSchema = z.enum(approvalRoleValues)
+type ApprovalRole = (typeof approvalRoleValues)[number]
+
+const approvalRoleId: Record<ApprovalRole, number> = {
+  SUPERVISOR: 1,
+  CHIEF: 2,
+  HR: 3,
+}
 
 const ApprovalListQuery = z.object({
   approverId: z.uuid().optional(),
@@ -101,6 +124,18 @@ const ApprovalDecisionRequest = z.object({
   comments: z.string().max(2000).optional(),
   signature: z.string().regex(/^0x[a-fA-F0-9]{130}$/),
   nonce: hexString,
+})
+
+const addressSchema = z.string().regex(/^0x[0-9a-fA-F]{40}$/, 'Expected address with 0x prefix')
+const bigintLike = z.union([z.string(), z.number(), z.bigint()])
+
+const ApprovalMetaPrepareSchema = z.object({
+  approver: addressSchema,
+  requestId: bytes32Schema,
+  role: ApprovalRoleSchema,
+  multisigAddress: addressSchema.optional(),
+  gasLimit: bigintLike.optional(),
+  deadline: bigintLike.optional(),
 })
 
 const asDateTimeString = (value: Date | string | null | undefined) => {
@@ -180,6 +215,9 @@ const syncRequestStatus = async (requestType: RequestTypeValue, requestId: strin
 }
 
 export function registerApprovalRoutes(app: OpenAPIHono) {
+  const metaService = new MetaTransactionService()
+  const chainConfig = getChainConfig()
+
   // Lists approvals for dashboards or approver inbox filters.
   app.openapi(
     {
@@ -424,6 +462,68 @@ export function registerApprovalRoutes(app: OpenAPIHono) {
         { requestType: updated.requestType, requestId: updated.requestId },
       ])
       return c.json(mapApproval(updated, requesterMeta.get(approvalKey(updated.requestType, updated.requestId))))
+    },
+  )
+
+  app.openapi(
+    {
+      method: 'post',
+      path: '/approvals/meta/prepare',
+      tags: ['Approvals'],
+      request: {
+        body: { required: true, content: { 'application/json': { schema: ApprovalMetaPrepareSchema } } },
+      },
+      responses: {
+        200: {
+          description: 'Prepare typed data for approval meta-transaction',
+          content: { 'application/json': { schema: MetaPrepareResponseSchema } },
+        },
+      },
+    },
+    async (c) => {
+      const payload =
+        (c.req as any).valid?.('json') ?? ApprovalMetaPrepareSchema.parse(await c.req.json())
+      const to = (payload.multisigAddress ?? chainConfig.companyMultisigAddress) as string | undefined
+      if (!to) {
+        throw new DomainError('CompanyMultisig contract address is not configured', 500)
+      }
+      const { wallet } = await ensureWalletAllowed(payload.approver)
+      const calldata = encodeCollectApproval({
+        requestId: payload.requestId as `0x${string}`,
+        signer: wallet.address as `0x${string}`,
+        role: approvalRoleId[payload.role],
+      })
+      const result = await metaService.prepare({
+        from: wallet.address as `0x${string}`,
+        to,
+        gas: payload.gasLimit,
+        deadline: payload.deadline,
+        data: calldata,
+      })
+      return c.json(MetaPrepareResponseSchema.parse(result))
+    },
+  )
+
+  app.openapi(
+    {
+      method: 'post',
+      path: '/approvals/meta/submit',
+      tags: ['Approvals'],
+      request: {
+        body: { required: true, content: { 'application/json': { schema: MetaSubmitRequestSchema } } },
+      },
+      responses: {
+        200: {
+          description: 'Forward signed approval meta-transaction',
+          content: { 'application/json': { schema: MetaSubmitResponseSchema } },
+        },
+      },
+    },
+    async (c) => {
+      const payload =
+        (c.req as any).valid?.('json') ?? MetaSubmitRequestSchema.parse(await c.req.json())
+      const result = await metaService.submit(payload)
+      return c.json(MetaSubmitResponseSchema.parse(result))
     },
   )
 }

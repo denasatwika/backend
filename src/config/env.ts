@@ -47,6 +47,13 @@ const rawEnv = {
   EIP712_CHAIN_ID: runtimeEnv?.EIP712_CHAIN_ID ?? processEnv.EIP712_CHAIN_ID,
   EIP712_DOMAIN_NAME: runtimeEnv?.EIP712_DOMAIN_NAME ?? processEnv.EIP712_DOMAIN_NAME,
   EIP712_DOMAIN_VERSION: runtimeEnv?.EIP712_DOMAIN_VERSION ?? processEnv.EIP712_DOMAIN_VERSION,
+  RPC_URL: runtimeEnv?.RPC_URL ?? processEnv.RPC_URL,
+  CHAIN_ID: runtimeEnv?.CHAIN_ID ?? processEnv.CHAIN_ID,
+  FORWARDER_ADDRESS: runtimeEnv?.FORWARDER_ADDRESS ?? processEnv.FORWARDER_ADDRESS,
+  LEAVE_CORE_ADDRESS: runtimeEnv?.LEAVE_CORE_ADDRESS ?? processEnv.LEAVE_CORE_ADDRESS,
+  COMPANY_MULTISIG_ADDRESS: runtimeEnv?.COMPANY_MULTISIG_ADDRESS ?? processEnv.COMPANY_MULTISIG_ADDRESS,
+  RELAYER_PRIVATE_KEY: runtimeEnv?.RELAYER_PRIVATE_KEY ?? processEnv.RELAYER_PRIVATE_KEY,
+  RELAYER_ADDRESS: runtimeEnv?.RELAYER_ADDRESS ?? processEnv.RELAYER_ADDRESS,
 }
 
 const EnvSchema = z.object({
@@ -64,6 +71,13 @@ const EnvSchema = z.object({
   EIP712_CHAIN_ID: z.coerce.number().positive().optional(),
   EIP712_DOMAIN_NAME: z.string().optional(),
   EIP712_DOMAIN_VERSION: z.coerce.number().optional(),
+  RPC_URL: z.string().url().optional(),
+  CHAIN_ID: z.coerce.number().positive().optional(),
+  FORWARDER_ADDRESS: z.string().optional(),
+  LEAVE_CORE_ADDRESS: z.string().optional(),
+  COMPANY_MULTISIG_ADDRESS: z.string().optional(),
+  RELAYER_PRIVATE_KEY: z.string().optional(),
+  RELAYER_ADDRESS: z.string().optional(),
 })
 
 export type AppEnv = z.infer<typeof EnvSchema>

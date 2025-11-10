@@ -10,8 +10,20 @@ import {
   type LeaveRequestView,
   type LeaveRequestDecisionResult,
 } from '../services/leave-request.service'
+import { MetaTransactionService } from '../services/meta-transaction.service'
+import { getChainConfig } from '../config/chain'
+import { encodeLeaveCreateRequest } from '../lib/chain/encode'
+import {
+  MetaPrepareResponseSchema,
+  MetaSubmitRequestSchema,
+  MetaSubmitResponseSchema,
+} from './meta.controller'
+import { ensureWalletAllowed } from '../lib/wallet-auth'
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
+const bigintLike = z.union([z.string(), z.number(), z.bigint()])
+const bytes32Schema = z.string().regex(/^0x[0-9a-fA-F]{64}$/, 'Expected 32-byte hex string')
+const addressSchema = z.string().regex(/^0x[0-9a-fA-F]{40}$/, 'Expected address with 0x prefix')
 
 export const LeaveTypeSchema = z.enum(leaveTypeEnum.enumValues)
 export const RequestStatusSchema = z.enum(requestStatusEnum.enumValues)
@@ -87,8 +99,20 @@ export const LeaveDecisionResponseSchema = z.object({
   approvals: LeaveApprovalSchema.array(),
 })
 
+export const LeaveMetaPrepareSchema = z.object({
+  requester: addressSchema,
+  requestId: bytes32Schema,
+  docHash: bytes32Schema,
+  gasLimit: bigintLike.optional(),
+  deadline: bigintLike.optional(),
+})
+
 export class LeaveRequestsController {
-  constructor(private readonly service = new LeaveRequestService()) {}
+  private readonly metaService: MetaTransactionService
+
+  constructor(private readonly service = new LeaveRequestService(), metaService?: MetaTransactionService) {
+    this.metaService = metaService ?? new MetaTransactionService()
+  }
 
   list = async (c: any) => {
     const filters = (c.req as any).valid('query') as {
@@ -148,6 +172,42 @@ export class LeaveRequestsController {
       throw new DomainError('This user does not have any Leave Request', 404)
     }
     return c.json(leave)
+  }
+
+  prepareMeta = async (c: any) => {
+    const payload =
+      (c.req as any).valid?.('json') ?? LeaveMetaPrepareSchema.parse(await c.req.json())
+
+    const { wallet } = await ensureWalletAllowed(payload.requester)
+
+    const chain = getChainConfig()
+    const to = chain.leaveCoreAddress as string | undefined
+    if (!to) {
+      throw new DomainError('LeaveCore contract address is not configured', 500)
+    }
+
+    const calldata = encodeLeaveCreateRequest({
+      requestId: payload.requestId as `0x${string}`,
+      docHash: payload.docHash as `0x${string}`,
+    })
+
+    const result = await this.metaService.prepare({
+      from: wallet.address as `0x${string}`,
+      to,
+      gas: payload.gasLimit,
+      deadline: payload.deadline,
+      data: calldata,
+    })
+
+    return c.json(MetaPrepareResponseSchema.parse(result))
+  }
+
+  submitMeta = async (c: any) => {
+    const payload =
+      (c.req as any).valid?.('json') ?? MetaSubmitRequestSchema.parse(await c.req.json())
+
+    const response = await this.metaService.submit(payload)
+    return c.json(MetaSubmitResponseSchema.parse(response))
   }
 
   private ensureDecisionShape(result: LeaveRequestDecisionResult) {

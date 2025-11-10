@@ -1,0 +1,14 @@
+*** Begin Patch
+*** Update File: src/services/meta-transaction.service.ts
+@@
+-    if (!isValid) {
++    if (!isValid) {
+       let recovered: Address | null = null
+       try {
+         recovered = await recoverTypedDataAddress({
+           domain,
+@@
+-      throw new DomainError(detail, 400)
++      throw new DomainError(detail, 400)
+     }
+*** End Patch

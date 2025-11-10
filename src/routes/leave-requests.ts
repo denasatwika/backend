@@ -9,7 +9,13 @@ import {
   LeaveResponseSchema,
   LeaveDecisionSchema,
   LeaveDecisionResponseSchema,
+  LeaveMetaPrepareSchema,
 } from '../controllers/leave-requests.controller'
+import {
+  MetaPrepareResponseSchema,
+  MetaSubmitRequestSchema,
+  MetaSubmitResponseSchema,
+} from '../controllers/meta.controller'
 
 const ListLeaveRequestsQuery = z.object({
   status: RequestStatusSchema.optional(),
@@ -123,5 +129,41 @@ export function registerLeaveRequestRoutes(app: OpenAPIHono) {
       },
     },
     (c) => controller.getByRequester(c),
+  )
+
+  app.openapi(
+    {
+      method: 'post',
+      path: '/leave-requests/meta/prepare',
+      tags: ['Leave Requests'],
+      request: {
+        body: { required: true, content: { 'application/json': { schema: LeaveMetaPrepareSchema } } },
+      },
+      responses: {
+        200: {
+          description: 'Prepare typed data for leave request meta-transaction',
+          content: { 'application/json': { schema: MetaPrepareResponseSchema } },
+        },
+      },
+    },
+    (c) => controller.prepareMeta(c),
+  )
+
+  app.openapi(
+    {
+      method: 'post',
+      path: '/leave-requests/meta/submit',
+      tags: ['Leave Requests'],
+      request: {
+        body: { required: true, content: { 'application/json': { schema: MetaSubmitRequestSchema } } },
+      },
+      responses: {
+        200: {
+          description: 'Forward signed leave request meta-transaction',
+          content: { 'application/json': { schema: MetaSubmitResponseSchema } },
+        },
+      },
+    },
+    (c) => controller.submitMeta(c),
   )
 }

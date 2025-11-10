@@ -15,6 +15,7 @@ import { registerLeaveRequestRoutes } from './routes/leave-requests'
 import { registerApprovalRoutes } from './routes/approvals'
 import { registerUploadRoutes } from './routes/uploads'
 import { registerAdminDashboardRoutes } from './routes/admin-dashboard'
+import { registerMetaRoutes } from './routes/meta'
 
 const env = getEnv()
 
@@ -50,6 +51,7 @@ app.doc('/openapi.json', {
     },
   ],
   tags: [
+    { name: 'Chain' },
     { name: 'Auth' },
     { name: 'Employees' },
     { name: 'Departments' },
@@ -62,6 +64,7 @@ app.doc('/openapi.json', {
     { name: 'Uploads' },
   ],
   'x-tagGroups': [
+    { name: 'Chain', tags: ['Chain'] },
     { name: 'Auth', tags: ['Auth'] },
     { name: 'Core', tags: ['Employees', 'Departments', 'Wallets'] },
     { name: 'Processes', tags: ['Requests', 'Overtime Requests', 'Leave Requests', 'Approvals', 'Uploads'] },
@@ -80,6 +83,7 @@ app.get(
 app.get('/', (c) => c.text('Login Wallet API is up'))
 
 registerAuthRoutes(app)
+registerMetaRoutes(app)
 registerEmployeeRoutes(app)
 registerDepartmentRoutes(app)
 registerWalletRoutes(app)
