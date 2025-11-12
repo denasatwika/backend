@@ -8,8 +8,9 @@ import {
   MetaSubmitRequestSchema,
   MetaSubmitResponseSchema,
 } from '../controllers/meta.controller'
+import type { AuthVariables } from '../types/hono'
 
-export const registerMetaRoutes = (app: OpenAPIHono) => {
+export const registerMetaRoutes = (app: OpenAPIHono<{ Variables: AuthVariables }>) => {
   const controller = new MetaController()
 
   app.openapi(

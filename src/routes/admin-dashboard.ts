@@ -1,3 +1,4 @@
+import type { AuthVariables } from '../types/hono'
 import { OpenAPIHono } from '@hono/zod-openapi'
 import { z } from '@hono/zod-openapi'
 import { count, eq } from 'drizzle-orm'
@@ -112,7 +113,7 @@ const fetchPendingApprovalSummary = async () => {
   }
 }
 
-export function registerAdminDashboardRoutes(app: OpenAPIHono) {
+export function registerAdminDashboardRoutes(app: OpenAPIHono<{ Variables: AuthVariables }>) {
   app.openapi(
     {
       method: 'get',

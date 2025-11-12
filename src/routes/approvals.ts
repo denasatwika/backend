@@ -1,3 +1,4 @@
+import type { AuthVariables } from '../types/hono'
 import { OpenAPIHono } from '@hono/zod-openapi'
 import { z } from '@hono/zod-openapi'
 import { and, eq, type SQL } from 'drizzle-orm'
@@ -30,7 +31,6 @@ import {
 import { getChainConfig } from '../config/chain'
 import { DomainError } from '../types/errors'
 import { encodeCollectApproval } from '../lib/chain/encode'
-import { ensureWalletAllowed } from '../lib/wallet-auth'
 
 const RequestStatus = z.enum(requestStatusEnum.enumValues)
 const ApprovalStatus = z.enum([...requestStatusEnum.enumValues, 'BLOCKED'] as const)
@@ -214,7 +214,7 @@ const syncRequestStatus = async (requestType: RequestTypeValue, requestId: strin
     .where(eq(leaveRequests.id, requestId))
 }
 
-export function registerApprovalRoutes(app: OpenAPIHono) {
+export function registerApprovalRoutes(app: OpenAPIHono<{ Variables: AuthVariables }>) {
   const metaService = new MetaTransactionService()
   const chainConfig = getChainConfig()
 
@@ -487,14 +487,13 @@ export function registerApprovalRoutes(app: OpenAPIHono) {
       if (!to) {
         throw new DomainError('CompanyMultisig contract address is not configured', 500)
       }
-      const { wallet } = await ensureWalletAllowed(payload.approver)
       const calldata = encodeCollectApproval({
         requestId: payload.requestId as `0x${string}`,
-        signer: wallet.address as `0x${string}`,
+        signer: payload.approver as `0x${string}`,
         role: approvalRoleId[payload.role],
       })
       const result = await metaService.prepare({
-        from: wallet.address as `0x${string}`,
+        from: payload.approver,
         to,
         gas: payload.gasLimit,
         deadline: payload.deadline,

@@ -1,7 +1,7 @@
 import { encodeFunctionData, parseAbi } from 'viem'
 
 const leaveCoreAbi = parseAbi([
-  'function createRequest(bytes32 requestId, bytes32 docHash)',
+  'function recordLeave(bytes32 requestId, address requester, string leaveType, uint64 startDate, uint64 endDate, uint32 leaveDays, string reason)',
 ])
 
 const companyMultisigAbi = parseAbi([
@@ -10,12 +10,25 @@ const companyMultisigAbi = parseAbi([
 
 export const encodeLeaveCreateRequest = (params: {
   requestId: `0x${string}`
-  docHash: `0x${string}`
+  requester: `0x${string}`
+  leaveType: string
+  startDate: number
+  endDate: number
+  leaveDays: number
+  reason: string
 }) => {
   return encodeFunctionData({
     abi: leaveCoreAbi,
-    functionName: 'createRequest',
-    args: [params.requestId, params.docHash],
+    functionName: 'recordLeave',
+    args: [
+      params.requestId,
+      params.requester,
+      params.leaveType,
+      BigInt(params.startDate),
+      BigInt(params.endDate),
+      BigInt(params.leaveDays),
+      params.reason,
+    ],
   })
 }
 

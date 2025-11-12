@@ -1,3 +1,4 @@
+import type { AuthVariables } from '../types/hono'
 import { and, eq, inArray } from 'drizzle-orm'
 import type { InferSelectModel } from 'drizzle-orm'
 import { OpenAPIHono } from '@hono/zod-openapi'
@@ -245,7 +246,7 @@ const attachApprovals = (record: RequestResponseType, approvalsList: ApprovalRes
   approvals: approvalsList,
 })
 
-export function registerRequestRoutes(app: OpenAPIHono) {
+export function registerRequestRoutes(app: OpenAPIHono<{ Variables: AuthVariables }>) {
   app.openapi(
     {
       method: 'get',

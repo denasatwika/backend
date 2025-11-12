@@ -1,3 +1,4 @@
+import type { AuthVariables } from '../types/hono'
 import { randomUUID } from 'node:crypto'
 
 import { eq } from 'drizzle-orm'
@@ -60,7 +61,7 @@ const mapEmployee = (row: EmployeeRow) => ({
   updatedAt: row.updatedAt ? row.updatedAt.toISOString() : null,
 })
 
-export function registerEmployeeRoutes(app: OpenAPIHono) {
+export function registerEmployeeRoutes(app: OpenAPIHono<{ Variables: AuthVariables }>) {
     app.openapi(
         {
             method: 'get',

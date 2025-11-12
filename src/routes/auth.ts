@@ -10,6 +10,7 @@ import { verifyMessage } from 'viem'
 import { db } from '../db/db'
 import { authNonces, wallets, employees, departments } from '../db/schema' // <- add departments
 import { derivePrimaryRole, deriveRoles } from '../lib/employee'
+import type { AuthVariables } from '../types/hono'
 
 const COOKIE_NAME = 'access_token'
 const JWT_SECRET = new TextEncoder().encode(Bun.env.JWT_SECRET ?? 'dev-secret')
@@ -108,7 +109,7 @@ const buildSessionUser = async (employeeId: string, address: string): Promise<Se
     }
 }
 
-export function registerAuthRoutes(app: OpenAPIHono) {
+export function registerAuthRoutes(app: OpenAPIHono<{ Variables: AuthVariables }>) {
     // --- POST /auth/login ---
     app.openapi(
         {

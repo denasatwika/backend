@@ -1,3 +1,4 @@
+import type { AuthVariables } from '../types/hono'
 import { randomUUID } from 'node:crypto'
 
 import { and, eq, type SQL } from 'drizzle-orm'
@@ -196,7 +197,7 @@ const handleApprovalError = (c: any, error: unknown) => {
   return c.json({ error: 'Unexpected error' }, 500)
 }
 
-export function registerOvertimeRequestRoutes(app: OpenAPIHono) {
+export function registerOvertimeRequestRoutes(app: OpenAPIHono<{ Variables: AuthVariables }>) {
   // Lists overtime submissions, optionally filtered by status for managers.
   app.openapi(
     {

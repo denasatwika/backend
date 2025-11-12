@@ -6,7 +6,8 @@
     "db:migrate": "drizzle-kit migrate",
     "db:studio": "drizzle-kit studio",
     "db:seed": "bun run ./script/seed.script.ts",
-    "db:reset": "bun run ./script/reset-db.script.ts full"
+    "db:reset": "bun run ./script/reset-db.script.ts full",
+    "test": "bun test"
   },
   "dependencies": {
     "@hono/node-server": "^1.19.5",
@@ -26,7 +27,11 @@
   "devDependencies": {
     "@types/bun": "latest",
     "@types/pg": "^8.15.5",
+    "@viem/anvil": "^0.0.10",
     "drizzle-kit": "^0.31.5",
-    "tsx": "^4.20.6"
+    "pg-mem": "^3.0.5",
+    "solc": "^0.8.26",
+    "tsx": "^4.20.6",
+    "typescript": "^5.9.3"
   }
 }

@@ -19,7 +19,7 @@ const FORWARDER_ABI = parseAbi([
   'function forward((address from,address to,uint256 value,uint256 gas,uint256 nonce,uint256 deadline,bytes data) req, bytes signature) returns (bool, bytes)',
 ])
 
-const buildChain = (config: ChainConfig) => {
+export const buildChain = (config: ChainConfig) => {
   const chainId = config.chainId ?? 31337
   const rpc = config.rpcUrl ?? 'http://127.0.0.1:8545'
   return defineChain({

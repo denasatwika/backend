@@ -51,6 +51,11 @@ const rawEnv = {
   CHAIN_ID: runtimeEnv?.CHAIN_ID ?? processEnv.CHAIN_ID,
   FORWARDER_ADDRESS: runtimeEnv?.FORWARDER_ADDRESS ?? processEnv.FORWARDER_ADDRESS,
   LEAVE_CORE_ADDRESS: runtimeEnv?.LEAVE_CORE_ADDRESS ?? processEnv.LEAVE_CORE_ADDRESS,
+  LEAVEBOOK_ADDRESS:
+    runtimeEnv?.LEAVEBOOK_ADDRESS ??
+    processEnv.LEAVEBOOK_ADDRESS ??
+    runtimeEnv?.LEAVE_CORE_ADDRESS ??
+    processEnv.LEAVE_CORE_ADDRESS,
   COMPANY_MULTISIG_ADDRESS: runtimeEnv?.COMPANY_MULTISIG_ADDRESS ?? processEnv.COMPANY_MULTISIG_ADDRESS,
   RELAYER_PRIVATE_KEY: runtimeEnv?.RELAYER_PRIVATE_KEY ?? processEnv.RELAYER_PRIVATE_KEY,
   RELAYER_ADDRESS: runtimeEnv?.RELAYER_ADDRESS ?? processEnv.RELAYER_ADDRESS,
@@ -75,6 +80,7 @@ const EnvSchema = z.object({
   CHAIN_ID: z.coerce.number().positive().optional(),
   FORWARDER_ADDRESS: z.string().optional(),
   LEAVE_CORE_ADDRESS: z.string().optional(),
+  LEAVEBOOK_ADDRESS: z.string().optional(),
   COMPANY_MULTISIG_ADDRESS: z.string().optional(),
   RELAYER_PRIVATE_KEY: z.string().optional(),
   RELAYER_ADDRESS: z.string().optional(),

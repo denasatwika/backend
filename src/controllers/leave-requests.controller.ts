@@ -1,7 +1,7 @@
 import { z } from '@hono/zod-openapi'
 
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
-import { leaveTypeEnum, requestStatusEnum, employeeLevelEnum } from '../db/schema'
+import { leaveTypeEnum, requestStatusEnum, employeeLevelEnum, leaveChainRequestStatusEnum } from '../db/schema'
 import { RequestAttachmentResponse } from '../lib/attachment-utils'
 import { ApprovalError } from '../lib/approval'
 import { DomainError } from '../types/errors'
@@ -10,20 +10,13 @@ import {
   type LeaveRequestView,
   type LeaveRequestDecisionResult,
 } from '../services/leave-request.service'
-import { MetaTransactionService } from '../services/meta-transaction.service'
-import { getChainConfig } from '../config/chain'
-import { encodeLeaveCreateRequest } from '../lib/chain/encode'
-import {
-  MetaPrepareResponseSchema,
-  MetaSubmitRequestSchema,
-  MetaSubmitResponseSchema,
-} from './meta.controller'
-import { ensureWalletAllowed } from '../lib/wallet-auth'
+import { LeaveChainService } from '../services/leave-chain.service'
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
 const bigintLike = z.union([z.string(), z.number(), z.bigint()])
 const bytes32Schema = z.string().regex(/^0x[0-9a-fA-F]{64}$/, 'Expected 32-byte hex string')
 const addressSchema = z.string().regex(/^0x[0-9a-fA-F]{40}$/, 'Expected address with 0x prefix')
+const hexSchema = z.string().regex(/^0x[0-9a-fA-F]*$/, 'Expected hex string with 0x prefix')
 
 export const LeaveTypeSchema = z.enum(leaveTypeEnum.enumValues)
 export const RequestStatusSchema = z.enum(requestStatusEnum.enumValues)
@@ -100,18 +93,68 @@ export const LeaveDecisionResponseSchema = z.object({
 })
 
 export const LeaveMetaPrepareSchema = z.object({
+  leaveRequestId: z.string().uuid().optional(),
   requester: addressSchema,
   requestId: bytes32Schema,
-  docHash: bytes32Schema,
-  gasLimit: bigintLike.optional(),
-  deadline: bigintLike.optional(),
+  leaveType: z.string().min(1),
+  startDate: z.string().min(1),
+  endDate: z.string().min(1),
+  leaveDays: z.number().int().positive(),
+  reason: z.string().min(1).max(1024),
+})
+
+const TypedDataFieldSchema = z.object({
+  name: z.string(),
+  type: z.string(),
+})
+
+const TypedDataDomainSchema = z.object({
+  name: z.string(),
+  version: z.string(),
+  chainId: z.number().int(),
+  verifyingContract: addressSchema,
+})
+
+const LeaveLogMessageSchema = z.object({
+  requestId: bytes32Schema,
+  requester: addressSchema,
+  leaveType: z.string(),
+  startDate: z.string(),
+  endDate: z.string(),
+  leaveDays: z.string(),
+  reason: z.string(),
+  nonce: bytes32Schema,
+  deadline: z.string(),
+})
+
+export const LeaveMetaPrepareResponseSchema = z.object({
+  id: z.string().uuid(),
+  status: z.enum(leaveChainRequestStatusEnum.enumValues),
+  expiresAt: z.string(),
+  domain: TypedDataDomainSchema,
+  types: z.object({
+    LeaveLog: z.array(TypedDataFieldSchema).nonempty(),
+  }),
+  primaryType: z.literal('LeaveLog'),
+  message: LeaveLogMessageSchema,
+})
+
+export const LeaveMetaSubmitRequestSchema = z.object({
+  id: z.string().uuid(),
+  signature: hexSchema,
+})
+
+export const LeaveMetaSubmitResponseSchema = z.object({
+  id: z.string().uuid(),
+  status: z.enum(leaveChainRequestStatusEnum.enumValues),
+  txHash: hexSchema.optional().nullable(),
 })
 
 export class LeaveRequestsController {
-  private readonly metaService: MetaTransactionService
+  private readonly leaveChainService: LeaveChainService
 
-  constructor(private readonly service = new LeaveRequestService(), metaService?: MetaTransactionService) {
-    this.metaService = metaService ?? new MetaTransactionService()
+  constructor(private readonly service = new LeaveRequestService(), leaveChainService?: LeaveChainService) {
+    this.leaveChainService = leaveChainService ?? new LeaveChainService()
   }
 
   list = async (c: any) => {
@@ -177,37 +220,26 @@ export class LeaveRequestsController {
   prepareMeta = async (c: any) => {
     const payload =
       (c.req as any).valid?.('json') ?? LeaveMetaPrepareSchema.parse(await c.req.json())
-
-    const { wallet } = await ensureWalletAllowed(payload.requester)
-
-    const chain = getChainConfig()
-    const to = chain.leaveCoreAddress as string | undefined
-    if (!to) {
-      throw new DomainError('LeaveCore contract address is not configured', 500)
-    }
-
-    const calldata = encodeLeaveCreateRequest({
+    const result = await this.leaveChainService.prepare({
+      requester: payload.requester,
       requestId: payload.requestId as `0x${string}`,
-      docHash: payload.docHash as `0x${string}`,
+      leaveType: payload.leaveType,
+      startDate: payload.startDate,
+      endDate: payload.endDate,
+      leaveDays: payload.leaveDays,
+      reason: payload.reason,
+      leaveRequestId: payload.leaveRequestId,
     })
 
-    const result = await this.metaService.prepare({
-      from: wallet.address as `0x${string}`,
-      to,
-      gas: payload.gasLimit,
-      deadline: payload.deadline,
-      data: calldata,
-    })
-
-    return c.json(MetaPrepareResponseSchema.parse(result))
+    return c.json(LeaveMetaPrepareResponseSchema.parse(result))
   }
 
   submitMeta = async (c: any) => {
     const payload =
-      (c.req as any).valid?.('json') ?? MetaSubmitRequestSchema.parse(await c.req.json())
+      (c.req as any).valid?.('json') ?? LeaveMetaSubmitRequestSchema.parse(await c.req.json())
 
-    const response = await this.metaService.submit(payload)
-    return c.json(MetaSubmitResponseSchema.parse(response))
+    const response = await this.leaveChainService.submit(payload)
+    return c.json(LeaveMetaSubmitResponseSchema.parse(response))
   }
 
   private ensureDecisionShape(result: LeaveRequestDecisionResult) {

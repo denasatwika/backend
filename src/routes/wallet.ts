@@ -1,3 +1,4 @@
+import type { AuthVariables } from '../types/hono'
 import { randomUUID } from 'node:crypto'
 
 import { and, eq, ne } from 'drizzle-orm'
@@ -70,7 +71,7 @@ const WalletBalanceResponse = z.object({
 })
 const ErrorResponse = z.object({ error: z.string() })
 
-export function registerWalletRoutes(app: OpenAPIHono) {
+export function registerWalletRoutes(app: OpenAPIHono<{ Variables: AuthVariables }>) {
     app.openapi(
         {
             method: 'get',

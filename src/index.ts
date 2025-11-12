@@ -6,6 +6,7 @@ import { cors } from 'hono/cors'
 import { getEnv } from './config/env'
 import { registerErrorHandler } from './middleware/error-handler'
 import { registerDepartmentRoutes } from './routes/department'
+import type { AuthVariables } from './types/hono'
 import { registerEmployeeRoutes } from './routes/employee'
 import { registerWalletRoutes } from './routes/wallet'
 import { registerRequestRoutes } from './routes/requests'
@@ -16,10 +17,26 @@ import { registerApprovalRoutes } from './routes/approvals'
 import { registerUploadRoutes } from './routes/uploads'
 import { registerAdminDashboardRoutes } from './routes/admin-dashboard'
 import { registerMetaRoutes } from './routes/meta'
+import { registerAttendanceRoutes } from './routes/attendance'
+import { startLeaveChainWorkers } from './workers/leave-chain-workers'
+import { getLeaveBookConfig } from './config/leavebook'
 
 const env = getEnv()
+getLeaveBookConfig()
+const stopLeaveChainWorkers = startLeaveChainWorkers()
 
-const app = new OpenAPIHono()
+if (typeof process !== 'undefined' && typeof process.on === 'function') {
+  let stopped = false
+  const shutdown = () => {
+    if (stopped) return
+    stopped = true
+    stopLeaveChainWorkers()
+  }
+  process.on('SIGINT', shutdown)
+  process.on('SIGTERM', shutdown)
+}
+
+const app = new OpenAPIHono<{ Variables: AuthVariables }>()
 
 app.use(
   '*',
@@ -56,6 +73,7 @@ app.doc('/openapi.json', {
     { name: 'Employees' },
     { name: 'Departments' },
     { name: 'Wallets' },
+    { name: 'Attendance' },
     { name: 'Requests' },
     { name: 'Overtime Requests' },
     { name: 'Leave Requests' },
@@ -66,7 +84,7 @@ app.doc('/openapi.json', {
   'x-tagGroups': [
     { name: 'Chain', tags: ['Chain'] },
     { name: 'Auth', tags: ['Auth'] },
-    { name: 'Core', tags: ['Employees', 'Departments', 'Wallets'] },
+    { name: 'Core', tags: ['Employees', 'Departments', 'Wallets', 'Attendance'] },
     { name: 'Processes', tags: ['Requests', 'Overtime Requests', 'Leave Requests', 'Approvals', 'Uploads'] },
     { name: 'Operations', tags: ['Admin'] },
   ],
@@ -87,6 +105,7 @@ registerMetaRoutes(app)
 registerEmployeeRoutes(app)
 registerDepartmentRoutes(app)
 registerWalletRoutes(app)
+registerAttendanceRoutes(app)
 registerRequestRoutes(app)
 registerOvertimeRequestRoutes(app)
 registerLeaveRequestRoutes(app)

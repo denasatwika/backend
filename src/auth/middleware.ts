@@ -14,12 +14,18 @@ const authErrors = {
 
 export async function authMiddleware(c: Context, next: Next) {
   try {
-    const authHeader = c.req.header('Authorization')
-    if (!authHeader) {
-      return c.json(authErrors.missingHeader, 401)
+    // Try to get token from Authorization header first
+    let token = c.req.header('Authorization')?.replace('Bearer ', '')
+
+    // If not in header, try to get from cookie
+    if (!token) {
+      const { getCookie } = await import('hono/cookie')
+      token = getCookie(c, 'access_token')
     }
 
-    const token = authHeader.replace('Bearer ', '')
+    if (!token) {
+      return c.json(authErrors.missingHeader, 401)
+    }
     const secret = process.env.JWT_SECRET
     if (!secret) {
       console.error('JWT_SECRET is not configured')

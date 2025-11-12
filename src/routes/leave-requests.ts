@@ -1,3 +1,4 @@
+import type { AuthVariables } from '../types/hono'
 import { OpenAPIHono } from '@hono/zod-openapi'
 import { z } from '@hono/zod-openapi'
 
@@ -10,12 +11,10 @@ import {
   LeaveDecisionSchema,
   LeaveDecisionResponseSchema,
   LeaveMetaPrepareSchema,
+  LeaveMetaPrepareResponseSchema,
+  LeaveMetaSubmitRequestSchema,
+  LeaveMetaSubmitResponseSchema,
 } from '../controllers/leave-requests.controller'
-import {
-  MetaPrepareResponseSchema,
-  MetaSubmitRequestSchema,
-  MetaSubmitResponseSchema,
-} from '../controllers/meta.controller'
 
 const ListLeaveRequestsQuery = z.object({
   status: RequestStatusSchema.optional(),
@@ -23,7 +22,7 @@ const ListLeaveRequestsQuery = z.object({
   requesterId: z.string().uuid().optional(),
 })
 
-export function registerLeaveRequestRoutes(app: OpenAPIHono) {
+export function registerLeaveRequestRoutes(app: OpenAPIHono<{ Variables: AuthVariables }>) {
   const controller = new LeaveRequestsController()
 
   app.openapi(
@@ -142,7 +141,7 @@ export function registerLeaveRequestRoutes(app: OpenAPIHono) {
       responses: {
         200: {
           description: 'Prepare typed data for leave request meta-transaction',
-          content: { 'application/json': { schema: MetaPrepareResponseSchema } },
+          content: { 'application/json': { schema: LeaveMetaPrepareResponseSchema } },
         },
       },
     },
@@ -155,12 +154,12 @@ export function registerLeaveRequestRoutes(app: OpenAPIHono) {
       path: '/leave-requests/meta/submit',
       tags: ['Leave Requests'],
       request: {
-        body: { required: true, content: { 'application/json': { schema: MetaSubmitRequestSchema } } },
+        body: { required: true, content: { 'application/json': { schema: LeaveMetaSubmitRequestSchema } } },
       },
       responses: {
         200: {
           description: 'Forward signed leave request meta-transaction',
-          content: { 'application/json': { schema: MetaSubmitResponseSchema } },
+          content: { 'application/json': { schema: LeaveMetaSubmitResponseSchema } },
         },
       },
     },

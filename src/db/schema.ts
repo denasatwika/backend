@@ -1,7 +1,7 @@
 // lib/db/schema.ts
 import {
-    pgTable, uuid, varchar, boolean, timestamp, text, integer, date, time,
-    index, uniqueIndex, check, pgEnum
+    pgTable, uuid, varchar, boolean, timestamp, text, integer, date, time, bigint,
+    index, uniqueIndex, unique, check, pgEnum
 } from 'drizzle-orm/pg-core'
 import { sql } from 'drizzle-orm'
 import { id } from 'zod/v4/locales'
@@ -32,6 +32,17 @@ export const requestStatusEnum = pgEnum('request_status', [
 export const leaveTypeEnum = pgEnum('leave_type', [
     'Sakit', 'Izin', 'Cuti',
 ])
+
+export const leaveChainRequestStatusEnum = pgEnum('leave_chain_request_status', [
+    'PENDING_SIGNATURE',
+    'QUEUED',
+    'SENDING',
+    'WAITING_CONFIRMATION',
+    'CONFIRMED',
+    'FAILED',
+    'EXPIRED',
+])
+export type LeaveChainRequestStatus = (typeof leaveChainRequestStatusEnum.enumValues)[number]
 
 export const attendanceEventTypeEnum = pgEnum('attendance_event_type', [
     'CHECK_IN', 'CHECK_OUT'
@@ -187,6 +198,38 @@ export const leaveRequests = pgTable('leave_requests', {
     index('ix_leave_requests_type').on(t.leaveType),
 ])
 
+export const leaveChainRequests = pgTable('leave_chain_requests', {
+    id: uuid('id').primaryKey().defaultRandom(),
+    leaveRequestId: uuid('leave_request_id')
+        .references(() => leaveRequests.id, { onDelete: 'set null' }),
+    requesterAddress: varchar('requester_address', { length: 42 }).notNull(),
+    requestId: varchar('request_id', { length: 66 }).notNull(),
+    leaveType: text('leave_type').notNull(),
+    startDate: bigint('start_date', { mode: 'number' }).notNull(),
+    endDate: bigint('end_date', { mode: 'number' }).notNull(),
+    leaveDays: integer('leave_days').notNull(),
+    reason: text('reason').notNull(),
+    docHash: varchar('doc_hash', { length: 66 }).notNull(),
+    nonce: varchar('nonce', { length: 66 }).notNull(),
+    deadline: bigint('deadline', { mode: 'number' }).notNull(),
+    status: leaveChainRequestStatusEnum('status').notNull().default('PENDING_SIGNATURE'),
+    signature: text('signature'),
+    txHash: varchar('tx_hash', { length: 66 }),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    signedAt: timestamp('signed_at', { withTimezone: true }),
+    sentAt: timestamp('sent_at', { withTimezone: true }),
+    confirmedAt: timestamp('confirmed_at', { withTimezone: true }),
+    attempts: integer('attempts').notNull().default(0),
+    lastError: text('last_error'),
+    nextRunAt: timestamp('next_run_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow(),
+}, (t) => [
+    uniqueIndex('ux_leave_chain_requests_request_id').on(t.requestId),
+    index('ix_leave_chain_requests_status').on(t.status),
+    index('ix_leave_chain_requests_next_run').on(t.nextRunAt),
+])
+
 /* ================================
    ✅ APPROVALS
 ================================ */
@@ -254,4 +297,25 @@ export const requestAttachments = pgTable('request_attachments', {
 }, (t) => [
     index('ix_request_attachments_request').on(t.requestType, t.requestId),
     index('ix_request_attachments_uploader').on(t.uploaderId),
+])
+
+/* ================================
+   🕐 ATTENDANCE
+================================ */
+export const attendanceRecords = pgTable('attendance_records', {
+    id: uuid('id').primaryKey().defaultRandom(),
+    employeeId: uuid('employee_id')
+        .references(() => employees.id, { onDelete: 'cascade' })
+        .notNull(),
+    checkInAt: timestamp('check_in_at', { withTimezone: true }).notNull(),
+    checkInPhoto: text('check_in_photo'),
+    checkOutAt: timestamp('check_out_at', { withTimezone: true }),
+    checkOutPhoto: text('check_out_photo'),
+    date: varchar('date', { length: 10 }).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow(),
+}, (t) => [
+    index('ix_attendance_employee_date').on(t.employeeId, t.date),
+    index('ix_attendance_date').on(t.date),
+    unique('uq_attendance_employee_date').on(t.employeeId, t.date),
 ])

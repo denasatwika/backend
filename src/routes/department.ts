@@ -1,3 +1,4 @@
+import type { AuthVariables } from '../types/hono'
 import { randomUUID } from 'node:crypto'
 
 import { eq } from 'drizzle-orm'
@@ -34,7 +35,7 @@ const mapDepartment = (row: DepartmentRow) => ({
     description: row.description ?? null,
 })
 
-export function registerDepartmentRoutes(app: OpenAPIHono) {
+export function registerDepartmentRoutes(app: OpenAPIHono<{ Variables: AuthVariables }>) {
     app.openapi(
         {
             method: 'get',

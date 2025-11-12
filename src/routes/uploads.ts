@@ -1,3 +1,4 @@
+import type { AuthVariables } from '../types/hono'
 import { OpenAPIHono } from '@hono/zod-openapi'
 import { z } from '@hono/zod-openapi'
 import { fileTypeFromBuffer } from 'file-type'
@@ -96,7 +97,7 @@ const UploadFormSchema = z
   })
   .openapi('UploadAttachmentForm')
 
-export function registerUploadRoutes(app: OpenAPIHono) {
+export function registerUploadRoutes(app: OpenAPIHono<{ Variables: AuthVariables }>) {
   app.openapi(
     {
       method: 'post',
