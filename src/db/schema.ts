@@ -319,3 +319,70 @@ export const attendanceRecords = pgTable('attendance_records', {
     index('ix_attendance_date').on(t.date),
     unique('uq_attendance_employee_date').on(t.employeeId, t.date),
 ])
+
+/* ================================
+   🔐 MULTISIG APPROVAL SYSTEM
+================================ */
+
+export const multisigRoleEnum = pgEnum('multisig_role', [
+    'NONE', 'SUPERVISOR', 'CHIEF', 'HR',
+])
+export type MultisigRole = (typeof multisigRoleEnum.enumValues)[number]
+
+export const approverRoles = pgTable('approver_roles', {
+    id: uuid('id').primaryKey().defaultRandom(),
+    walletAddress: varchar('wallet_address', { length: 42 }).notNull(),
+    employeeId: uuid('employee_id')
+        .references(() => employees.id, { onDelete: 'set null' }),
+    role: multisigRoleEnum('role').notNull().default('NONE'),
+    assignedBy: uuid('assigned_by')
+        .references(() => employees.id, { onDelete: 'set null' }),
+    assignedAt: timestamp('assigned_at', { withTimezone: true }).defaultNow(),
+    isActive: boolean('is_active').notNull().default(true),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow(),
+}, (t) => [
+    uniqueIndex('ux_approver_roles_wallet_lower').on(sql`lower(${t.walletAddress})`),
+    index('ix_approver_roles_employee').on(t.employeeId),
+    index('ix_approver_roles_role').on(t.role),
+])
+
+export const multisigApprovals = pgTable('multisig_approvals', {
+    id: uuid('id').primaryKey().defaultRandom(),
+    requestId: varchar('request_id', { length: 66 }).notNull(),
+    leaveRequestId: uuid('leave_request_id')
+        .references(() => leaveRequests.id, { onDelete: 'set null' }),
+    approverAddress: varchar('approver_address', { length: 42 }).notNull(),
+    approverRole: multisigRoleEnum('approver_role').notNull(),
+    signature: text('signature'),
+    txHash: varchar('tx_hash', { length: 66 }),
+    approvedAt: timestamp('approved_at', { withTimezone: true }).defaultNow(),
+    onChainConfirmed: boolean('on_chain_confirmed').notNull().default(false),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow(),
+}, (t) => [
+    index('ix_multisig_approvals_request').on(t.requestId),
+    index('ix_multisig_approvals_leave_request').on(t.leaveRequestId),
+    uniqueIndex('ux_multisig_approvals_request_approver').on(
+        t.requestId,
+        sql`lower(${t.approverAddress})`
+    ),
+])
+
+export const multisigRequestState = pgTable('multisig_request_state', {
+    id: uuid('id').primaryKey().defaultRandom(),
+    requestId: varchar('request_id', { length: 66 }).notNull(),
+    leaveRequestId: uuid('leave_request_id')
+        .references(() => leaveRequests.id, { onDelete: 'set null' }),
+    approvalCount: integer('approval_count').notNull().default(0),
+    threshold: integer('threshold').notNull().default(3),
+    partialNotified: boolean('partial_notified').notNull().default(false),
+    thresholdReached: boolean('threshold_reached').notNull().default(false),
+    executed: boolean('executed').notNull().default(false),
+    executeTxHash: varchar('execute_tx_hash', { length: 66 }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow(),
+}, (t) => [
+    uniqueIndex('ux_multisig_request_state_request_id').on(t.requestId),
+    index('ix_multisig_request_state_leave_request').on(t.leaveRequestId),
+])

@@ -17,6 +17,14 @@ export type ForwardRequest = {
 const FORWARDER_ABI = parseAbi([
   'function getNonce(address from) view returns (uint256)',
   'function forward((address from,address to,uint256 value,uint256 gas,uint256 nonce,uint256 deadline,bytes data) req, bytes signature) returns (bool, bytes)',
+  'error Forwarder__InvalidValue()',
+  'error Forwarder__Expired()',
+  'error Forwarder__InvalidNonce()',
+  'error Forwarder__InvalidSignature()',
+  'error Forwarder__CallFailed(bytes4 selector, bytes reason)',
+  'error Forwarder__TargetRequired()',
+  'error Forwarder__SenderRequired()',
+  'error Forwarder__GasTooLow()',
 ])
 
 export const buildChain = (config: ChainConfig) => {

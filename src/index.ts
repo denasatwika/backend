@@ -18,23 +18,27 @@ import { registerUploadRoutes } from './routes/uploads'
 import { registerAdminDashboardRoutes } from './routes/admin-dashboard'
 import { registerMetaRoutes } from './routes/meta'
 import { registerAttendanceRoutes } from './routes/attendance'
-import { startLeaveChainWorkers } from './workers/leave-chain-workers'
-import { getLeaveBookConfig } from './config/leavebook'
+import { registerMultisigApprovalsRoutes } from './routes/multisig-approvals'
+// OLD WORKER (SimpleLeaveBook) - DISABLED - Using new gasless forwarder system instead
+// import { startLeaveChainWorkers } from './workers/leave-chain-workers'
+// import { getLeaveBookConfig } from './config/leavebook'
 
 const env = getEnv()
-getLeaveBookConfig()
-const stopLeaveChainWorkers = startLeaveChainWorkers()
+// OLD WORKER - DISABLED
+// getLeaveBookConfig()
+// const stopLeaveChainWorkers = startLeaveChainWorkers()
 
-if (typeof process !== 'undefined' && typeof process.on === 'function') {
-  let stopped = false
-  const shutdown = () => {
-    if (stopped) return
-    stopped = true
-    stopLeaveChainWorkers()
-  }
-  process.on('SIGINT', shutdown)
-  process.on('SIGTERM', shutdown)
-}
+// OLD WORKER CLEANUP - DISABLED
+// if (typeof process !== 'undefined' && typeof process.on === 'function') {
+//   let stopped = false
+//   const shutdown = () => {
+//     if (stopped) return
+//     stopped = true
+//     stopLeaveChainWorkers()
+//   }
+//   process.on('SIGINT', shutdown)
+//   process.on('SIGTERM', shutdown)
+// }
 
 const app = new OpenAPIHono<{ Variables: AuthVariables }>()
 
@@ -69,6 +73,7 @@ app.doc('/openapi.json', {
   ],
   tags: [
     { name: 'Chain' },
+    { name: 'Multisig' },
     { name: 'Auth' },
     { name: 'Employees' },
     { name: 'Departments' },
@@ -82,7 +87,7 @@ app.doc('/openapi.json', {
     { name: 'Uploads' },
   ],
   'x-tagGroups': [
-    { name: 'Chain', tags: ['Chain'] },
+    { name: 'Chain', tags: ['Chain', 'Multisig'] },
     { name: 'Auth', tags: ['Auth'] },
     { name: 'Core', tags: ['Employees', 'Departments', 'Wallets', 'Attendance'] },
     { name: 'Processes', tags: ['Requests', 'Overtime Requests', 'Leave Requests', 'Approvals', 'Uploads'] },
@@ -102,6 +107,7 @@ app.get('/', (c) => c.text('Login Wallet API is up'))
 
 registerAuthRoutes(app)
 registerMetaRoutes(app)
+registerMultisigApprovalsRoutes(app)
 registerEmployeeRoutes(app)
 registerDepartmentRoutes(app)
 registerWalletRoutes(app)

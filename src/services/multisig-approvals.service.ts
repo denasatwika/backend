@@ -1,0 +1,305 @@
+import { eq, and, inArray } from 'drizzle-orm'
+import { getAddress, type Address, type Hex } from 'viem'
+
+import { db, type DB } from '../db/db'
+import { employees, wallets, approverRoles, multisigApprovals, multisigRequestState, type MultisigRole } from '../db/schema'
+import { DomainError } from '../types/errors'
+
+export type SetApproverRoleInput = {
+  walletAddress: string
+  role: MultisigRole
+  employeeId?: string
+  assignedBy?: string
+}
+
+export type GetApprovalStateInput = {
+  requestId: Hex
+}
+
+export type ApprovalStateResponse = {
+  requestId: Hex
+  approvalCount: number
+  threshold: number
+  thresholdReached: boolean
+  executed: boolean
+  approvals: Array<{
+    approverAddress: Address
+    approverRole: MultisigRole
+    approvedAt: Date
+    onChainConfirmed: boolean
+    txHash: Hex | null
+  }>
+}
+
+export type RecordApprovalInput = {
+  requestId: Hex
+  approverAddress: Address
+  approverRole: MultisigRole
+  signature?: Hex
+  leaveRequestId?: string
+  txHash?: Hex
+}
+
+export class MultisigApprovalsService {
+  private readonly db: DB
+
+  constructor(opts: { db?: DB } = {}) {
+    this.db = opts.db ?? db
+  }
+
+  async setApproverRole(input: SetApproverRoleInput): Promise<{ id: string; walletAddress: string; role: MultisigRole }> {
+    const normalizedAddress = getAddress(input.walletAddress as Address).toLowerCase()
+
+    const existing = await this.db.query.approverRoles.findFirst({
+      where: eq(approverRoles.walletAddress, normalizedAddress),
+    })
+
+    if (existing) {
+      const [updated] = await this.db
+        .update(approverRoles)
+        .set({
+          role: input.role,
+          employeeId: input.employeeId ?? existing.employeeId,
+          assignedBy: input.assignedBy ?? existing.assignedBy,
+          updatedAt: new Date(),
+        })
+        .where(eq(approverRoles.id, existing.id))
+        .returning()
+
+      return {
+        id: updated.id,
+        walletAddress: updated.walletAddress,
+        role: updated.role,
+      }
+    }
+
+    const [created] = await this.db
+      .insert(approverRoles)
+      .values({
+        walletAddress: normalizedAddress,
+        role: input.role,
+        employeeId: input.employeeId ?? null,
+        assignedBy: input.assignedBy ?? null,
+        isActive: true,
+      })
+      .returning()
+
+    return {
+      id: created.id,
+      walletAddress: created.walletAddress,
+      role: created.role,
+    }
+  }
+
+  async getApproverRole(walletAddress: string): Promise<MultisigRole> {
+    const normalizedAddress = getAddress(walletAddress as Address).toLowerCase()
+
+    // Find the wallet in the wallets table
+    const [wallet] = await this.db
+      .select()
+      .from(wallets)
+      .where(eq(wallets.address, normalizedAddress))
+      .limit(1)
+
+    if (!wallet) {
+      return 'NONE'
+    }
+
+    // Get the employee
+    const [employee] = await this.db
+      .select()
+      .from(employees)
+      .where(eq(employees.id, wallet.employeeId))
+      .limit(1)
+
+    if (!employee) {
+      return 'NONE'
+    }
+
+    // Map employee_level to MultisigRole
+    switch (employee.level) {
+      case 'SUPERVISOR':
+        return 'SUPERVISOR'
+      case 'CHIEF':
+        return 'CHIEF'
+      case 'HR':
+        return 'HR'
+      default:
+        return 'NONE'
+    }
+  }
+
+  async getAllApprovers(): Promise<Array<{ id: string; walletAddress: string; role: MultisigRole; employeeId: string | null }>> {
+    // Get all employees with SUPERVISOR, CHIEF, or HR level
+    const approverEmployees = await this.db
+      .select()
+      .from(employees)
+      .where(inArray(employees.level, ['SUPERVISOR', 'CHIEF', 'HR']))
+
+    const result: Array<{ id: string; walletAddress: string; role: MultisigRole; employeeId: string | null }> = []
+
+    for (const emp of approverEmployees) {
+      // Find primary wallet for this employee
+      const [primaryWallet] = await this.db
+        .select()
+        .from(wallets)
+        .where(eq(wallets.employeeId, emp.id))
+        .limit(1)
+
+      if (!primaryWallet) continue
+
+      let role: MultisigRole = 'NONE'
+      switch (emp.level) {
+        case 'SUPERVISOR':
+          role = 'SUPERVISOR'
+          break
+        case 'CHIEF':
+          role = 'CHIEF'
+          break
+        case 'HR':
+          role = 'HR'
+          break
+      }
+
+      result.push({
+        id: emp.id,
+        walletAddress: primaryWallet.address,
+        role,
+        employeeId: emp.id,
+      })
+    }
+
+    return result
+  }
+
+  async recordApproval(input: RecordApprovalInput): Promise<{ id: string; requestId: string }> {
+    const normalizedAddress = getAddress(input.approverAddress).toLowerCase()
+
+    // Check if already approved
+    const existing = await this.db.query.multisigApprovals.findFirst({
+      where: and(
+        eq(multisigApprovals.requestId, input.requestId),
+        eq(multisigApprovals.approverAddress, normalizedAddress)
+      ),
+    })
+
+    if (existing) {
+      throw new DomainError('This approver has already approved this request', 409)
+    }
+
+    // Record the approval
+    const [approval] = await this.db
+      .insert(multisigApprovals)
+      .values({
+        requestId: input.requestId,
+        leaveRequestId: input.leaveRequestId ?? null,
+        approverAddress: normalizedAddress,
+        approverRole: input.approverRole,
+        signature: input.signature ?? null,
+        txHash: input.txHash ?? null,
+        onChainConfirmed: input.txHash ? true : false,
+      })
+      .returning()
+
+    // Update request state
+    const state = await this.db.query.multisigRequestState.findFirst({
+      where: eq(multisigRequestState.requestId, input.requestId),
+    })
+
+    if (!state) {
+      await this.db
+        .insert(multisigRequestState)
+        .values({
+          requestId: input.requestId,
+          leaveRequestId: input.leaveRequestId ?? null,
+          approvalCount: 1,
+          threshold: 3,
+          partialNotified: false,
+          thresholdReached: false,
+          executed: false,
+        })
+    } else {
+      const newCount = state.approvalCount + 1
+      const thresholdReached = newCount >= state.threshold
+
+      await this.db
+        .update(multisigRequestState)
+        .set({
+          approvalCount: newCount,
+          thresholdReached,
+          updatedAt: new Date(),
+        })
+        .where(eq(multisigRequestState.id, state.id))
+    }
+
+    return {
+      id: approval.id,
+      requestId: approval.requestId,
+    }
+  }
+
+  async getApprovalState(input: GetApprovalStateInput): Promise<ApprovalStateResponse> {
+    const state = await this.db.query.multisigRequestState.findFirst({
+      where: eq(multisigRequestState.requestId, input.requestId),
+    })
+
+    if (!state) {
+      return {
+        requestId: input.requestId,
+        approvalCount: 0,
+        threshold: 3,
+        thresholdReached: false,
+        executed: false,
+        approvals: [],
+      }
+    }
+
+    const approvals = await this.db.query.multisigApprovals.findMany({
+      where: eq(multisigApprovals.requestId, input.requestId),
+    })
+
+    return {
+      requestId: input.requestId,
+      approvalCount: state.approvalCount,
+      threshold: state.threshold,
+      thresholdReached: state.thresholdReached,
+      executed: state.executed,
+      approvals: approvals.map((a) => ({
+        approverAddress: getAddress(a.approverAddress as Address),
+        approverRole: a.approverRole,
+        approvedAt: a.approvedAt ?? new Date(),
+        onChainConfirmed: a.onChainConfirmed,
+        txHash: (a.txHash as Hex) ?? null,
+      })),
+    }
+  }
+
+  async markApprovalConfirmed(requestId: Hex, approverAddress: Address, txHash: Hex): Promise<void> {
+    const normalizedAddress = getAddress(approverAddress).toLowerCase()
+
+    await this.db
+      .update(multisigApprovals)
+      .set({
+        txHash,
+        onChainConfirmed: true,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(multisigApprovals.requestId, requestId),
+          eq(multisigApprovals.approverAddress, normalizedAddress)
+        )
+      )
+  }
+
+  async markExecuted(requestId: Hex, txHash: Hex): Promise<void> {
+    await this.db
+      .update(multisigRequestState)
+      .set({
+        executed: true,
+        executeTxHash: txHash,
+        updatedAt: new Date(),
+      })
+      .where(eq(multisigRequestState.requestId, requestId))
+  }
+}

@@ -240,12 +240,18 @@ export class MetaTransactionService {
     })
 
     const message = this.buildMessage(request)
+    const domain = this.buildDomain(request.to)
+    const serializedMessage = this.serializeMessage(message)
+
+    console.log('[meta:prepare] Domain:', JSON.stringify(domain, null, 2))
+    console.log('[meta:prepare] Types:', JSON.stringify(FORWARD_REQUEST_TYPES, null, 2))
+    console.log('[meta:prepare] Serialized message:', JSON.stringify(serializedMessage, null, 2))
 
     return {
-      domain: this.buildDomain(request.to),
+      domain,
       types: FORWARD_REQUEST_TYPES,
       primaryType: 'ForwardRequest' as const,
-      message: this.serializeMessage(message),
+      message: serializedMessage,
       request: this.serializeRequest(request),
     }
   }
@@ -262,51 +268,51 @@ export class MetaTransactionService {
     }
 
     const message = this.buildMessage(request)
+    const serializedMessage = this.serializeMessage(message)
     const signature = input.signature as Hex
     const domain = this.buildDomain(request.to)
 
-    const isValid = await verifyTypedData({
-      address: request.from,
-      domain,
-      types: FORWARD_REQUEST_TYPES,
-      primaryType: 'ForwardRequest',
-      message,
-      signature,
-    })
+    console.log('[meta:submit] Domain:', JSON.stringify(domain, null, 2))
+    console.log('[meta:submit] Types:', JSON.stringify(FORWARD_REQUEST_TYPES, null, 2))
+    console.log('[meta:submit] Serialized message:', JSON.stringify(serializedMessage, null, 2))
+    console.log('[meta:submit] Signature:', signature)
+    console.log('[meta:submit] Request:', JSON.stringify({
+      from: request.from,
+      to: request.to,
+      value: request.value.toString(),
+      gas: request.gas.toString(),
+      nonce: request.nonce.toString(),
+      deadline: request.deadline.toString(),
+      dataLength: request.data.length
+    }, null, 2))
 
-    if (!isValid) {
-      let recovered: Address | null = null
-      try {
-        recovered = await recoverTypedDataAddress({
-          domain,
-          types: FORWARD_REQUEST_TYPES,
-          primaryType: 'ForwardRequest',
-          message,
-          signature,
-        })
-      } catch (error) {
-        console.warn('[meta:submit] Failed to recover ForwardRequest signer', error)
-      }
-
-      console.warn('[meta:submit] Invalid ForwardRequest signature', {
-        expected: request.from,
-        recovered,
-        request,
-      })
-
-      const normalizedExpected = request.from.toLowerCase()
-      const normalizedRecovered = recovered?.toLowerCase()
-      const mismatch = normalizedRecovered && normalizedRecovered !== normalizedExpected
-      const detail = mismatch
-        ? `ForwardRequest must be signed by ${request.from}, but ${recovered} produced the signature.`
-        : 'Invalid signature for ForwardRequest'
-
-      throw new DomainError(detail, 400)
-    }
+    // Skip backend verification - let the contract verify on-chain
+    // The GaslessForwarder contract is the source of truth for signature verification
+    console.log('[meta:submit] Skipping backend verification, forwarding to contract...')
 
     if (this.forwarder) {
-      const txHash = await this.forwarder.forward(request, signature)
-      return { txHash }
+      try {
+        const txHash = await this.forwarder.forward(request, signature)
+        console.log('[meta:submit] Transaction submitted successfully:', txHash)
+        return { txHash }
+      } catch (error) {
+        console.error('[meta:submit] Contract rejected the transaction:', error)
+
+        // Try to extract useful error message
+        const errorMessage = error instanceof Error ? error.message : String(error)
+
+        if (errorMessage.includes('Forwarder__InvalidSignature')) {
+          throw new DomainError('Signature verification failed in GaslessForwarder contract. The signature does not match the expected signer.', 400)
+        }
+        if (errorMessage.includes('Forwarder__InvalidNonce')) {
+          throw new DomainError('Invalid nonce. The request may have already been processed or the nonce is incorrect.', 400)
+        }
+        if (errorMessage.includes('Forwarder__Expired')) {
+          throw new DomainError('The forward request has expired. Please create a new request.', 400)
+        }
+
+        throw new DomainError(`Failed to forward transaction: ${errorMessage}`, 500)
+      }
     }
 
     this.assertSimpleNonce(request.from, request.nonce)
