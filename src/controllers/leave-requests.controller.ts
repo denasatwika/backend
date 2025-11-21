@@ -10,7 +10,14 @@ import {
   type LeaveRequestView,
   type LeaveRequestDecisionResult,
 } from '../services/leave-request.service'
-import { LeaveChainService } from '../services/leave-chain.service'
+import { MetaTransactionService } from '../services/meta-transaction.service'
+import { getEnv } from '../config/env'
+import { keccak256, encodeAbiParameters, getAddress, createPublicClient, http, toHex, type Address, type Hex } from 'viem'
+import { encodeCreateRequest } from '../lib/chain/encode'
+import { getChainConfig } from '../config/chain'
+import { db } from '../db/db'
+import { leaveRequests, wallets, leaveChainRequests } from '../db/schema'
+import { eq, and, isNull, desc, sql } from 'drizzle-orm'
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
 const bigintLike = z.union([z.string(), z.number(), z.bigint()])
@@ -71,6 +78,8 @@ export const LeaveResponseSchema = z
     requesterId: z.string().uuid(),
     requesterName: z.string().nullable(),
     requesterDepartment: z.string().nullable(),
+    requesterWalletAddress: z.string().nullable(),
+    onChainRequestId: z.string().nullable(),
     type: z.literal('LEAVE'),
     status: RequestStatusSchema,
     leaveType: LeaveTypeSchema,
@@ -93,14 +102,7 @@ export const LeaveDecisionResponseSchema = z.object({
 })
 
 export const LeaveMetaPrepareSchema = z.object({
-  leaveRequestId: z.string().uuid().optional(),
-  requester: addressSchema,
-  requestId: bytes32Schema,
-  leaveType: z.string().min(1),
-  startDate: z.string().min(1),
-  endDate: z.string().min(1),
-  leaveDays: z.number().int().positive(),
-  reason: z.string().min(1).max(1024),
+  leaveRequestId: z.string().uuid(),
 })
 
 const TypedDataFieldSchema = z.object({
@@ -115,46 +117,72 @@ const TypedDataDomainSchema = z.object({
   verifyingContract: addressSchema,
 })
 
-const LeaveLogMessageSchema = z.object({
-  requestId: bytes32Schema,
-  requester: addressSchema,
-  leaveType: z.string(),
-  startDate: z.string(),
-  endDate: z.string(),
-  leaveDays: z.string(),
-  reason: z.string(),
-  nonce: bytes32Schema,
+const ForwardRequestMessageSchema = z.object({
+  from: addressSchema,
+  to: addressSchema,
+  value: z.string(),
+  gas: z.string(),
+  nonce: z.string(),
   deadline: z.string(),
+  dataHash: bytes32Schema,
+})
+
+const SerializedForwardRequestSchema = z.object({
+  from: addressSchema,
+  to: addressSchema,
+  value: z.string(),
+  gas: z.string(),
+  nonce: z.string(),
+  deadline: z.string(),
+  data: hexSchema,
 })
 
 export const LeaveMetaPrepareResponseSchema = z.object({
-  id: z.string().uuid(),
-  status: z.enum(leaveChainRequestStatusEnum.enumValues),
-  expiresAt: z.string(),
   domain: TypedDataDomainSchema,
   types: z.object({
-    LeaveLog: z.array(TypedDataFieldSchema).nonempty(),
+    ForwardRequest: z.array(TypedDataFieldSchema).nonempty(),
   }),
-  primaryType: z.literal('LeaveLog'),
-  message: LeaveLogMessageSchema,
+  primaryType: z.literal('ForwardRequest'),
+  message: ForwardRequestMessageSchema,
+  request: SerializedForwardRequestSchema,
 })
 
 export const LeaveMetaSubmitRequestSchema = z.object({
-  id: z.string().uuid(),
+  request: SerializedForwardRequestSchema,
   signature: hexSchema,
 })
 
 export const LeaveMetaSubmitResponseSchema = z.object({
-  id: z.string().uuid(),
-  status: z.enum(leaveChainRequestStatusEnum.enumValues),
-  txHash: hexSchema.optional().nullable(),
+  txHash: hexSchema,
 })
 
-export class LeaveRequestsController {
-  private readonly leaveChainService: LeaveChainService
+// Helper function to calculate docHash from leave request data
+function calculateDocHash(params: {
+  leaveType: string
+  startDate: string
+  endDate: string
+  leaveDays: number
+  reason: string
+}): Hex {
+  // Serialize the leave data consistently
+  const serialized = encodeAbiParameters(
+    [
+      { name: 'leaveType', type: 'string' },
+      { name: 'startDate', type: 'string' },
+      { name: 'endDate', type: 'string' },
+      { name: 'leaveDays', type: 'uint256' },
+      { name: 'reason', type: 'string' },
+    ],
+    [params.leaveType, params.startDate, params.endDate, BigInt(params.leaveDays), params.reason]
+  )
+  return keccak256(serialized)
+}
 
-  constructor(private readonly service = new LeaveRequestService(), leaveChainService?: LeaveChainService) {
-    this.leaveChainService = leaveChainService ?? new LeaveChainService()
+export class LeaveRequestsController {
+  private readonly metaService: MetaTransactionService
+
+  constructor(private readonly service = new LeaveRequestService(), metaService?: MetaTransactionService) {
+    this.metaService = metaService ?? new MetaTransactionService()
   }
 
   list = async (c: any) => {
@@ -220,26 +248,170 @@ export class LeaveRequestsController {
   prepareMeta = async (c: any) => {
     const payload =
       (c.req as any).valid?.('json') ?? LeaveMetaPrepareSchema.parse(await c.req.json())
-    const result = await this.leaveChainService.prepare({
-      requester: payload.requester,
-      requestId: payload.requestId as `0x${string}`,
-      leaveType: payload.leaveType,
-      startDate: payload.startDate,
-      endDate: payload.endDate,
-      leaveDays: payload.leaveDays,
-      reason: payload.reason,
-      leaveRequestId: payload.leaveRequestId,
+
+    // 1. Fetch leave request from DB
+    const leaveRequest = await db.query.leaveRequests.findFirst({
+      where: eq(leaveRequests.id, payload.leaveRequestId),
     })
 
-    return c.json(LeaveMetaPrepareResponseSchema.parse(result))
+    if (!leaveRequest) {
+      throw new DomainError('Leave request not found', 404)
+    }
+
+    // Get requester's wallet address
+    const wallet = await db.query.wallets.findFirst({
+      where: (wallets, { eq }) => eq(wallets.employeeId, leaveRequest.requesterId),
+    })
+
+    if (!wallet || !wallet.address) {
+      throw new DomainError('Requester wallet not found', 400)
+    }
+
+    const requesterAddress = getAddress(wallet.address as Address)
+
+    // 2. Calculate onChainRequestId = keccak256(dbId:checksummedAddress)
+    const onChainRequestId = keccak256(
+      encodeAbiParameters(
+        [{ name: 'dbId', type: 'string' }, { name: 'address', type: 'address' }],
+        [leaveRequest.id, requesterAddress]
+      )
+    ) as Hex
+
+    // 3. Calculate docHash from leave data
+    const docHash = calculateDocHash({
+      leaveType: leaveRequest.leaveType,
+      startDate: leaveRequest.leaveStartDate.toString(),
+      endDate: leaveRequest.leaveEndDate.toString(),
+      leaveDays: leaveRequest.leaveDays,
+      reason: leaveRequest.leaveReason,
+    })
+
+    // 4. Encode LeaveCore.createRequest() calldata
+    const calldata = encodeCreateRequest({
+      requestId: onChainRequestId,
+      docHash,
+    })
+
+    const env = getEnv()
+    if (!env.LEAVE_CORE_ADDRESS) {
+      throw new DomainError('LEAVE_CORE_ADDRESS not configured', 500)
+    }
+
+    // 5. Call MetaTransactionService.prepare()
+    const metaData = await this.metaService.prepare({
+      from: requesterAddress,
+      to: env.LEAVE_CORE_ADDRESS,
+      data: calldata,
+    })
+
+    console.log('[leave-meta:prepare] onChainRequestId:', onChainRequestId)
+    console.log('[leave-meta:prepare] docHash:', docHash)
+    console.log('[leave-meta:prepare] LeaveCore address:', env.LEAVE_CORE_ADDRESS)
+
+    // 6. Return ForwardRequest typed data for wallet signing
+    return c.json(LeaveMetaPrepareResponseSchema.parse(metaData))
   }
 
   submitMeta = async (c: any) => {
     const payload =
       (c.req as any).valid?.('json') ?? LeaveMetaSubmitRequestSchema.parse(await c.req.json())
 
-    const response = await this.leaveChainService.submit(payload)
-    return c.json(LeaveMetaSubmitResponseSchema.parse(response))
+    try {
+      // Submit the meta-transaction via GaslessForwarder
+      const { txHash } = await this.metaService.submit({
+        request: payload.request,
+        signature: payload.signature,
+      })
+
+      console.log('[leave-meta:submit] Transaction submitted:', txHash)
+
+      // If this is a CREATE request transaction (target is LeaveCore), save requestId to DB
+      const env = getEnv()
+      if (env.LEAVE_CORE_ADDRESS && payload.request.to.toLowerCase() === env.LEAVE_CORE_ADDRESS.toLowerCase()) {
+        // This is a CREATE request transaction, extract requestId from event and save to DB
+        try {
+          const requesterAddress = getAddress(payload.request.from as Address)
+
+          // Find the leave request for this user
+          const wallet = await db.query.wallets.findFirst({
+            where: (wallets, { sql }) =>
+              sql`lower(${wallets.address}) = lower(${requesterAddress})`,
+          })
+
+          if (wallet) {
+            const recentLeave = await db.query.leaveRequests.findFirst({
+              where: (leaves, { and, isNull }) =>
+                and(
+                  eq(leaves.requesterId, wallet.employeeId),
+                  isNull(leaves.blockchainTxHash)
+                ),
+              orderBy: (leaves, { desc }) => [desc(leaves.createdAt)],
+            })
+
+            if (recentLeave) {
+              // Wait for transaction and extract requestId from event
+              const chainConfig = getChainConfig()
+              const publicClient = createPublicClient({
+                transport: http(chainConfig.rpcUrl),
+              })
+
+              const receipt = await publicClient.waitForTransactionReceipt({
+                hash: txHash as Hex,
+                timeout: 30_000,
+              })
+
+              // Parse RequestCreated event: RequestCreated(bytes32 indexed requestId, address indexed requester)
+              const requestCreatedTopic = keccak256(toHex('RequestCreated(bytes32,address)'))
+              const requestCreatedLog = receipt.logs.find(
+                (log) =>
+                  log.address.toLowerCase() === env.LEAVE_CORE_ADDRESS!.toLowerCase() &&
+                  log.topics[0] === requestCreatedTopic
+              )
+
+              if (requestCreatedLog && requestCreatedLog.topics[1]) {
+                const onChainRequestId = requestCreatedLog.topics[1] as Hex
+
+                // Save to leave_chain_requests table
+                await db.insert(leaveChainRequests).values({
+                  leaveRequestId: recentLeave.id,
+                  requestId: onChainRequestId,
+                  requesterAddress: requesterAddress,
+                  leaveType: recentLeave.leaveType,
+                  startDate: Math.floor(new Date(recentLeave.leaveStartDate).getTime() / 1000),
+                  endDate: Math.floor(new Date(recentLeave.leaveEndDate).getTime() / 1000),
+                  leaveDays: recentLeave.leaveDays,
+                  reason: recentLeave.leaveReason,
+                  docHash: calculateDocHash({
+                    leaveType: recentLeave.leaveType,
+                    startDate: recentLeave.leaveStartDate.toString(),
+                    endDate: recentLeave.leaveEndDate.toString(),
+                    leaveDays: recentLeave.leaveDays,
+                    reason: recentLeave.leaveReason,
+                  }),
+                  nonce: '0x0000000000000000000000000000000000000000000000000000000000000000',
+                  deadline: Math.floor(Date.now() / 1000) + 86400,
+                  status: 'CONFIRMED',
+                  txHash: txHash,
+                  expiresAt: new Date(Date.now() + 86400000),
+                  confirmedAt: new Date(),
+                })
+
+                console.log('[leave-meta:submit] Saved onChainRequestId:', onChainRequestId, 'for leave:', recentLeave.id)
+              }
+            }
+          }
+        } catch (err) {
+          console.error('[leave-meta:submit] Failed to save onChainRequestId:', err)
+          // Don't fail the whole request, just log the error
+        }
+      }
+
+      // Return transaction hash
+      return c.json(LeaveMetaSubmitResponseSchema.parse({ txHash }))
+    } catch (error) {
+      console.error('[leave-meta:submit] Failed:', error)
+      throw this.normalizeError(error)
+    }
   }
 
   private ensureDecisionShape(result: LeaveRequestDecisionResult) {

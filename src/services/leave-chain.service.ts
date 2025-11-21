@@ -6,7 +6,7 @@ import { getAddress, verifyTypedData, recoverTypedDataAddress, type Address, typ
 import { db, type DB } from '../db/db'
 import { leaveChainRequests, type LeaveChainRequestStatus } from '../db/schema'
 import { DomainError } from '../types/errors'
-import { LeaveBookClient } from '../lib/leavebook-client'
+// LeaveBookClient removed - old contract no longer used
 import { getLeaveBookConfig, type LeaveBookConfig } from '../config/leavebook'
 
 const SIGN_PAYLOAD_TTL_SECONDS = 15 * 60
@@ -72,13 +72,11 @@ export type LeaveMetaPayload = {
 
 export class LeaveChainService {
   private readonly db: DB
-  private readonly client: LeaveBookClient
   private readonly config: LeaveBookConfig
 
-  constructor(opts: { db?: DB; client?: LeaveBookClient; config?: LeaveBookConfig } = {}) {
+  constructor(opts: { db?: DB; config?: LeaveBookConfig } = {}) {
     this.db = opts.db ?? db
     this.config = opts.config ?? getLeaveBookConfig()
-    this.client = opts.client ?? new LeaveBookClient(this.config)
   }
 
   async prepare(input: PrepareInput): Promise<LeaveMetaPayload> {
@@ -93,9 +91,8 @@ export class LeaveChainService {
     }
     const leaveDays = this.normalizeLeaveDays(input.leaveDays)
 
-    if (await this.client.processed(requestId)) {
-      throw new DomainError('Leave request already recorded on-chain', 409)
-    }
+    // NOTE: On-chain processed check removed - LeaveBookClient no longer used
+    // Relying on database check instead
 
     const existing = await this.db.query.leaveChainRequests.findFirst({
       where: eq(leaveChainRequests.requestId, requestId),
@@ -206,20 +203,8 @@ export class LeaveChainService {
       throw new DomainError('Signing payload has expired; request a new signature', 410)
     }
 
-    const alreadyProcessed = await this.client.processed(record.requestId as Hex)
-    if (alreadyProcessed) {
-      const [confirmed] = await this.db
-        .update(leaveChainRequests)
-        .set({
-          status: 'CONFIRMED',
-          confirmedAt: new Date(),
-          signature: input.signature,
-          txHash: record.txHash,
-        })
-        .where(eq(leaveChainRequests.id, record.id))
-        .returning()
-      return { id: confirmed.id, status: confirmed.status, txHash: confirmed.txHash }
-    }
+    // NOTE: On-chain processed check removed - LeaveBookClient no longer used
+    // Continue with submission
 
     const domain = this.buildDomain()
     const requesterAddress = getAddress(record.requesterAddress as Address)

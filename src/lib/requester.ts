@@ -1,4 +1,5 @@
-import { eq, inArray } from 'drizzle-orm'
+import { eq, inArray, and, or, sql } from 'drizzle-orm'
+import { keccak256, getAddress } from 'viem'
 
 import { db, type DB } from '../db/db'
 import {
@@ -7,6 +8,8 @@ import {
   leaveRequests,
   overtimeRequests,
   requestTypeEnum,
+  leaveChainRequests,
+  wallets,
 } from '../db/schema'
 
 export type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0]
@@ -18,6 +21,8 @@ export type RequesterMeta = {
   requesterId: string
   requesterName: string | null
   requesterDepartment: string | null
+  requesterWalletAddress: string | null
+  onChainRequestId: string | null
 }
 
 export const approvalKey = (type: RequestTypeValue, id: string) => `${type}:${id}` as const
@@ -35,21 +40,45 @@ const fetchLeaveRequesterMeta = async (executor: Executor, ids: readonly string[
     .select({
       id: leaveRequests.id,
       ...selectRequesterFields,
+      requesterWalletAddress: wallets.address,
+      onChainRequestId: leaveChainRequests.requestId,
     })
     .from(leaveRequests)
     .innerJoin(employees, eq(employees.id, leaveRequests.requesterId))
     .innerJoin(departments, eq(departments.id, employees.departmentId))
+    .leftJoin(
+      wallets,
+      and(
+        eq(wallets.employeeId, employees.id),
+        eq(wallets.isPrimary, true)
+      )
+    )
+    .leftJoin(leaveChainRequests, eq(leaveChainRequests.leaveRequestId, leaveRequests.id))
     .where(inArray(leaveRequests.id, ids))
 
   return new Map(
-    rows.map((row) => [
-      row.id,
-      {
-        requesterId: row.requesterId,
-        requesterName: row.requesterName,
-        requesterDepartment: row.requesterDepartment,
-      },
-    ]),
+    rows.map((row) => {
+      // Calculate on-chain requestId if not in database
+      // Uses the same formula as frontend: keccak256(dbRequestId:checksummedWalletAddress)
+      // IMPORTANT: Must use checksummed address (EIP-55) not lowercase!
+      let onChainRequestId = row.onChainRequestId
+      if (!onChainRequestId && row.requesterWalletAddress) {
+        const checksummedAddress = getAddress(row.requesterWalletAddress)
+        const input = `${row.id}:${checksummedAddress}`
+        onChainRequestId = keccak256(new TextEncoder().encode(input))
+      }
+
+      return [
+        row.id,
+        {
+          requesterId: row.requesterId,
+          requesterName: row.requesterName,
+          requesterDepartment: row.requesterDepartment,
+          requesterWalletAddress: row.requesterWalletAddress ?? null,
+          onChainRequestId: onChainRequestId ?? null,
+        },
+      ]
+    }),
   )
 }
 
@@ -60,10 +89,18 @@ const fetchOvertimeRequesterMeta = async (executor: Executor, ids: readonly stri
     .select({
       id: overtimeRequests.id,
       ...selectRequesterFields,
+      requesterWalletAddress: wallets.address,
     })
     .from(overtimeRequests)
     .innerJoin(employees, eq(employees.id, overtimeRequests.requesterId))
     .innerJoin(departments, eq(departments.id, employees.departmentId))
+    .leftJoin(
+      wallets,
+      and(
+        eq(wallets.employeeId, employees.id),
+        eq(wallets.isPrimary, true)
+      )
+    )
     .where(inArray(overtimeRequests.id, ids))
 
   return new Map(
@@ -73,6 +110,8 @@ const fetchOvertimeRequesterMeta = async (executor: Executor, ids: readonly stri
         requesterId: row.requesterId,
         requesterName: row.requesterName,
         requesterDepartment: row.requesterDepartment,
+        requesterWalletAddress: row.requesterWalletAddress ?? null,
+        onChainRequestId: null,  // Overtime doesn't have chain requests yet
       },
     ]),
   )

@@ -19,6 +19,7 @@ import { registerAdminDashboardRoutes } from './routes/admin-dashboard'
 import { registerMetaRoutes } from './routes/meta'
 import { registerAttendanceRoutes } from './routes/attendance'
 import { registerMultisigApprovalsRoutes } from './routes/multisig-approvals'
+import { registerBlockchainSyncRoutes } from './routes/blockchain-sync'
 // OLD WORKER (SimpleLeaveBook) - DISABLED - Using new gasless forwarder system instead
 // import { startLeaveChainWorkers } from './workers/leave-chain-workers'
 // import { getLeaveBookConfig } from './config/leavebook'
@@ -74,6 +75,7 @@ app.doc('/openapi.json', {
   tags: [
     { name: 'Chain' },
     { name: 'Multisig' },
+    { name: 'Blockchain Sync' },
     { name: 'Auth' },
     { name: 'Employees' },
     { name: 'Departments' },
@@ -87,7 +89,7 @@ app.doc('/openapi.json', {
     { name: 'Uploads' },
   ],
   'x-tagGroups': [
-    { name: 'Chain', tags: ['Chain', 'Multisig'] },
+    { name: 'Chain', tags: ['Chain', 'Multisig', 'Blockchain Sync'] },
     { name: 'Auth', tags: ['Auth'] },
     { name: 'Core', tags: ['Employees', 'Departments', 'Wallets', 'Attendance'] },
     { name: 'Processes', tags: ['Requests', 'Overtime Requests', 'Leave Requests', 'Approvals', 'Uploads'] },
@@ -108,6 +110,7 @@ app.get('/', (c) => c.text('Login Wallet API is up'))
 registerAuthRoutes(app)
 registerMetaRoutes(app)
 registerMultisigApprovalsRoutes(app)
+registerBlockchainSyncRoutes(app)
 registerEmployeeRoutes(app)
 registerDepartmentRoutes(app)
 registerWalletRoutes(app)

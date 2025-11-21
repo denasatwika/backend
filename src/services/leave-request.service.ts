@@ -62,6 +62,8 @@ export type LeaveRequestView = {
   requesterId: string
   requesterName: string | null
   requesterDepartment: string | null
+  requesterWalletAddress: string | null
+  onChainRequestId: string | null
   type: 'LEAVE'
   status: (typeof requestStatusEnum.enumValues)[number]
   leaveType: (typeof leaveTypeEnum.enumValues)[number]
@@ -301,6 +303,8 @@ export class LeaveRequestService {
       requesterId: row.requesterId,
       requesterName: meta?.requesterName ?? null,
       requesterDepartment: meta?.requesterDepartment ?? null,
+      requesterWalletAddress: meta?.requesterWalletAddress ?? null,
+      onChainRequestId: meta?.onChainRequestId ?? null,
       type: 'LEAVE',
       status: row.status,
       leaveType: row.leaveType,

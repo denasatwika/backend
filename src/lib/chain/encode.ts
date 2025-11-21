@@ -1,37 +1,77 @@
 import { encodeFunctionData, parseAbi } from 'viem'
 
+// LeaveCore contract ABI - manages leave request lifecycle
 const leaveCoreAbi = parseAbi([
-  'function recordLeave(bytes32 requestId, address requester, string leaveType, uint64 startDate, uint64 endDate, uint32 leaveDays, string reason)',
+  'function createRequest(bytes32 requestId, bytes32 docHash)',
+  'function markPartiallyApproved(bytes32 requestId)',
+  'function markApproved(bytes32 requestId)',
+  'function execute(bytes32 requestId)',
+  'function reject(bytes32 requestId, string reason)',
 ])
 
+// CompanyMultisig contract ABI - collects approvals with role-based thresholds
 const companyMultisigAbi = parseAbi([
   'function collectApproval(bytes32 requestId, address signer, uint8 role)',
 ])
 
-export const encodeLeaveCreateRequest = (params: {
+// Create a new leave request on LeaveCore
+export const encodeCreateRequest = (params: {
   requestId: `0x${string}`
-  requester: `0x${string}`
-  leaveType: string
-  startDate: number
-  endDate: number
-  leaveDays: number
+  docHash: `0x${string}`
+}) => {
+  return encodeFunctionData({
+    abi: leaveCoreAbi,
+    functionName: 'createRequest',
+    args: [params.requestId, params.docHash],
+  })
+}
+
+// Mark request as partially approved (1-2 approvals)
+export const encodeMarkPartiallyApproved = (params: {
+  requestId: `0x${string}`
+}) => {
+  return encodeFunctionData({
+    abi: leaveCoreAbi,
+    functionName: 'markPartiallyApproved',
+    args: [params.requestId],
+  })
+}
+
+// Mark request as approved (threshold reached)
+export const encodeMarkApproved = (params: {
+  requestId: `0x${string}`
+}) => {
+  return encodeFunctionData({
+    abi: leaveCoreAbi,
+    functionName: 'markApproved',
+    args: [params.requestId],
+  })
+}
+
+// Execute the approved leave request
+export const encodeExecuteRequest = (params: {
+  requestId: `0x${string}`
+}) => {
+  return encodeFunctionData({
+    abi: leaveCoreAbi,
+    functionName: 'execute',
+    args: [params.requestId],
+  })
+}
+
+// Reject a leave request
+export const encodeRejectRequest = (params: {
+  requestId: `0x${string}`
   reason: string
 }) => {
   return encodeFunctionData({
     abi: leaveCoreAbi,
-    functionName: 'recordLeave',
-    args: [
-      params.requestId,
-      params.requester,
-      params.leaveType,
-      BigInt(params.startDate),
-      BigInt(params.endDate),
-      BigInt(params.leaveDays),
-      params.reason,
-    ],
+    functionName: 'reject',
+    args: [params.requestId, params.reason],
   })
 }
 
+// Submit an approval to CompanyMultisig
 export const encodeCollectApproval = (params: {
   requestId: `0x${string}`
   signer: `0x${string}`
@@ -43,3 +83,6 @@ export const encodeCollectApproval = (params: {
     args: [params.requestId, params.signer, params.role],
   })
 }
+
+// DEPRECATED: Old SimpleLeaveBook function - kept for reference only
+// export const encodeLeaveCreateRequest = (params: {...}) => { ... }

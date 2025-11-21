@@ -57,6 +57,8 @@ const ApprovalResponse = z.object({
   requesterId: z.uuid().nullable(),
   requesterName: z.string().nullable(),
   requesterDepartment: z.string().nullable(),
+  requesterWalletAddress: z.string().nullable(),
+  onChainRequestId: z.string().nullable(),
 })
 
 const hexString = z.string().regex(/^0x[0-9a-fA-F]+$/)
@@ -138,6 +140,10 @@ const ApprovalMetaPrepareSchema = z.object({
   deadline: bigintLike.optional(),
 })
 
+const ApprovalMetaSubmitSchema = MetaSubmitRequestSchema.extend({
+  approvalId: z.uuid().optional(),
+})
+
 const asDateTimeString = (value: Date | string | null | undefined) => {
   if (!value) return null
   if (value instanceof Date) return value.toISOString()
@@ -168,6 +174,8 @@ const mapApproval = (row: ApprovalRow, meta?: RequesterMeta): ApprovalResponseTy
   requesterId: meta?.requesterId ?? null,
   requesterName: meta?.requesterName ?? null,
   requesterDepartment: meta?.requesterDepartment ?? null,
+  requesterWalletAddress: meta?.requesterWalletAddress ?? null,
+  onChainRequestId: meta?.onChainRequestId ?? null,
 })
 
 const resolveRequestStatus = async (requestType: RequestTypeValue, requestId: string) => {
@@ -509,7 +517,7 @@ export function registerApprovalRoutes(app: OpenAPIHono<{ Variables: AuthVariabl
       path: '/approvals/meta/submit',
       tags: ['Approvals'],
       request: {
-        body: { required: true, content: { 'application/json': { schema: MetaSubmitRequestSchema } } },
+        body: { required: true, content: { 'application/json': { schema: ApprovalMetaSubmitSchema } } },
       },
       responses: {
         200: {
@@ -520,8 +528,31 @@ export function registerApprovalRoutes(app: OpenAPIHono<{ Variables: AuthVariabl
     },
     async (c) => {
       const payload =
-        (c.req as any).valid?.('json') ?? MetaSubmitRequestSchema.parse(await c.req.json())
+        (c.req as any).valid?.('json') ?? ApprovalMetaSubmitSchema.parse(await c.req.json())
+
+      // Submit the meta-transaction to blockchain
       const result = await metaService.submit(payload)
+
+      // If approvalId is provided, update the database with blockchain tx hash
+      if (payload.approvalId) {
+        try {
+          await db
+            .update(approvals)
+            .set({
+              blockchainTxHash: result.txHash,
+              blockchainConfirmedAt: new Date(),
+              blockchainSynced: true,
+              updatedAt: new Date(),
+            })
+            .where(eq(approvals.id, payload.approvalId))
+
+          console.log(`[Approvals] Updated approval ${payload.approvalId} with tx ${result.txHash}`)
+        } catch (error) {
+          console.error(`[Approvals] Failed to update approval ${payload.approvalId}:`, error)
+          // Don't fail the request if database update fails - blockchain tx already succeeded
+        }
+      }
+
       return c.json(MetaSubmitResponseSchema.parse(result))
     },
   )

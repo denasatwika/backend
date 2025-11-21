@@ -166,6 +166,9 @@ export const overtimeRequests = pgTable('overtime_requests', {
     notes: text('notes'),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow(),
+    // Blockchain tracking
+    blockchainTxHash: varchar('blockchain_tx_hash', { length: 66 }),
+    blockchainStatus: varchar('blockchain_status', { length: 50 }),
 }, (t) => [
     check('chk_overtime_time',
         sql`${t.overtimeEndTime} > ${t.overtimeStartTime}`
@@ -189,6 +192,9 @@ export const leaveRequests = pgTable('leave_requests', {
     notes: text('notes'),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow(),
+    // Blockchain tracking
+    blockchainTxHash: varchar('blockchain_tx_hash', { length: 66 }),
+    blockchainStatus: varchar('blockchain_status', { length: 50 }),
 }, (t) => [
     check('chk_leave_dates',
         sql`${t.leaveEndDate} >= ${t.leaveStartDate}`
@@ -253,6 +259,10 @@ export const approvals = pgTable('approvals', {
     signedAt: timestamp('signed_at', { withTimezone: true }),
     decidedAt: timestamp('decided_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow(),
+    // Blockchain tracking
+    blockchainTxHash: varchar('blockchain_tx_hash', { length: 66 }),
+    blockchainConfirmedAt: timestamp('blockchain_confirmed_at', { withTimezone: true }),
+    blockchainSynced: boolean('blockchain_synced').default(false),
 }, (t) => [
     index('ix_approvals_request').on(t.requestType, t.requestId),
     // exactly one row per stage per request
