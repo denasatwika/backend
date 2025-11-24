@@ -1,5 +1,5 @@
 import { eq, inArray, and, or, sql } from 'drizzle-orm'
-import { keccak256, getAddress } from 'viem'
+import { encodeAbiParameters, getAddress, keccak256 } from 'viem'
 
 import { db, type DB } from '../db/db'
 import {
@@ -59,13 +59,19 @@ const fetchLeaveRequesterMeta = async (executor: Executor, ids: readonly string[
   return new Map(
     rows.map((row) => {
       // Calculate on-chain requestId if not in database
-      // Uses the same formula as frontend: keccak256(dbRequestId:checksummedWalletAddress)
-      // IMPORTANT: Must use checksummed address (EIP-55) not lowercase!
+      // Must match LeaveMeta prepare logic: keccak256(abi.encode(string,address))
       let onChainRequestId = row.onChainRequestId
       if (!onChainRequestId && row.requesterWalletAddress) {
         const checksummedAddress = getAddress(row.requesterWalletAddress)
-        const input = `${row.id}:${checksummedAddress}`
-        onChainRequestId = keccak256(new TextEncoder().encode(input))
+        onChainRequestId = keccak256(
+          encodeAbiParameters(
+            [
+              { name: 'dbId', type: 'string' },
+              { name: 'address', type: 'address' },
+            ],
+            [row.id, checksummedAddress],
+          ),
+        )
       }
 
       return [

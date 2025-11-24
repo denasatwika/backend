@@ -96,7 +96,7 @@ export function registerBlockchainSyncRoutes(app: OpenAPIHono<{ Variables: AuthV
       }
 
       // Calculate on-chain requestId (same logic as requester.ts)
-      const { keccak256, getAddress } = await import('viem')
+      const { encodeAbiParameters, keccak256, getAddress } = await import('viem')
       const walletRow = await db.query.wallets.findFirst({
         where: (wallets, { eq, and }) => and(
           eq(wallets.employeeId, request.requesterId),
@@ -109,7 +109,15 @@ export function registerBlockchainSyncRoutes(app: OpenAPIHono<{ Variables: AuthV
       }
 
       const checksummedAddress = getAddress(walletRow.address as `0x${string}`)
-      const onChainRequestId = keccak256(new TextEncoder().encode(`${request.id}:${checksummedAddress}`)) as Hex
+      const onChainRequestId = keccak256(
+        encodeAbiParameters(
+          [
+            { name: 'dbId', type: 'string' },
+            { name: 'address', type: 'address' },
+          ],
+          [request.id, checksummedAddress],
+        ),
+      ) as Hex
 
       // Get multisig state from blockchain
       const multisigState = await blockchainReader.getMultisigState(onChainRequestId)
@@ -193,7 +201,7 @@ export function registerBlockchainSyncRoutes(app: OpenAPIHono<{ Variables: AuthV
       }
 
       // Calculate on-chain requestId
-      const { keccak256, getAddress } = await import('viem')
+      const { encodeAbiParameters, keccak256, getAddress } = await import('viem')
       const walletRow = await db.query.wallets.findFirst({
         where: (wallets, { eq, and }) => and(
           eq(wallets.employeeId, request.requesterId),
@@ -206,7 +214,15 @@ export function registerBlockchainSyncRoutes(app: OpenAPIHono<{ Variables: AuthV
       }
 
       const checksummedAddress = getAddress(walletRow.address as `0x${string}`)
-      const onChainRequestId = keccak256(new TextEncoder().encode(`${request.id}:${checksummedAddress}`)) as Hex
+      const onChainRequestId = keccak256(
+        encodeAbiParameters(
+          [
+            { name: 'dbId', type: 'string' },
+            { name: 'address', type: 'address' },
+          ],
+          [request.id, checksummedAddress],
+        ),
+      ) as Hex
 
       // Get leave request state from blockchain
       const blockchainState = await blockchainReader.getLeaveRequest(onChainRequestId)
@@ -309,7 +325,7 @@ export function registerBlockchainSyncRoutes(app: OpenAPIHono<{ Variables: AuthV
           if (!receipt) continue
 
           // Calculate on-chain requestId
-          const { keccak256, getAddress } = await import('viem')
+          const { encodeAbiParameters, keccak256, getAddress } = await import('viem')
           const walletRow = await db.query.wallets.findFirst({
             where: (wallets, { eq, and }) => and(
               eq(wallets.employeeId, request.requesterId),
@@ -323,7 +339,15 @@ export function registerBlockchainSyncRoutes(app: OpenAPIHono<{ Variables: AuthV
           }
 
           const checksummedAddress = getAddress(walletRow.address as `0x${string}`)
-          const onChainRequestId = keccak256(new TextEncoder().encode(`${request.id}:${checksummedAddress}`)) as Hex
+          const onChainRequestId = keccak256(
+            encodeAbiParameters(
+              [
+                { name: 'dbId', type: 'string' },
+                { name: 'address', type: 'address' },
+              ],
+              [request.id, checksummedAddress],
+            ),
+          ) as Hex
 
           const blockchainState = await blockchainReader.getLeaveRequest(onChainRequestId)
           if (!blockchainState) continue

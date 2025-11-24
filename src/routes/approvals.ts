@@ -59,6 +59,7 @@ const ApprovalResponse = z.object({
   requesterDepartment: z.string().nullable(),
   requesterWalletAddress: z.string().nullable(),
   onChainRequestId: z.string().nullable(),
+  blockchainTxHash: z.string().nullable(),
 })
 
 const hexString = z.string().regex(/^0x[0-9a-fA-F]+$/)
@@ -176,6 +177,7 @@ const mapApproval = (row: ApprovalRow, meta?: RequesterMeta): ApprovalResponseTy
   requesterDepartment: meta?.requesterDepartment ?? null,
   requesterWalletAddress: meta?.requesterWalletAddress ?? null,
   onChainRequestId: meta?.onChainRequestId ?? null,
+  blockchainTxHash: row.blockchainTxHash ?? null,
 })
 
 const resolveRequestStatus = async (requestType: RequestTypeValue, requestId: string) => {

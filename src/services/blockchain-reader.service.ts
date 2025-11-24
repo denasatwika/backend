@@ -49,6 +49,15 @@ const COMPANY_MULTISIG_ABI = [
     outputs: [{ name: '', type: 'bool' }],
     stateMutability: 'view',
   },
+  {
+    type: 'event',
+    name: 'ApprovalCollected',
+    inputs: [
+      { name: 'requestId', type: 'bytes32', indexed: true },
+      { name: 'approver', type: 'address', indexed: true },
+      { name: 'role', type: 'uint8', indexed: false },
+    ],
+  },
 ] as const
 
 // Status enum from LeaveCore contract
@@ -189,6 +198,46 @@ export class BlockchainReaderService {
     } catch (error) {
       console.error(`[BlockchainReader] Failed to check approval for ${approverAddress}:`, error)
       return false
+    }
+  }
+
+  /**
+   * Get transaction hash for a specific approval by querying blockchain events
+   */
+  async getApprovalTxHash(requestId: Hex, approverAddress: Address): Promise<Hex | null> {
+    if (!this.chainConfig.companyMultisigAddress) {
+      throw new Error('CompanyMultisig address not configured')
+    }
+
+    try {
+      const logs = await this.client.getLogs({
+        address: this.chainConfig.companyMultisigAddress as Address,
+        event: {
+          type: 'event',
+          name: 'ApprovalCollected',
+          inputs: [
+            { name: 'requestId', type: 'bytes32', indexed: true },
+            { name: 'approver', type: 'address', indexed: true },
+            { name: 'role', type: 'uint8', indexed: false },
+          ],
+        },
+        args: {
+          requestId: requestId,
+          approver: approverAddress,
+        },
+        fromBlock: 0n,
+        toBlock: 'latest',
+      })
+
+      if (logs.length > 0) {
+        // Return the most recent approval tx hash
+        return logs[logs.length - 1].transactionHash
+      }
+
+      return null
+    } catch (error) {
+      console.error(`[BlockchainReader] Failed to get approval tx hash for ${approverAddress}:`, error)
+      return null
     }
   }
 

@@ -63,6 +63,7 @@ const ApprovalResponse = z.object({
   requesterId: z.string().uuid().nullable(),
   requesterName: z.string().nullable(),
   requesterDepartment: z.string().nullable(),
+  blockchainTxHash: z.string().nullable(),
 })
 
 const RequestResponse = z
@@ -133,6 +134,7 @@ const mapApproval = (row: ApprovalRow, meta?: RequesterMeta): ApprovalResponseTy
   requesterId: meta?.requesterId ?? null,
   requesterName: meta?.requesterName ?? null,
   requesterDepartment: meta?.requesterDepartment ?? null,
+  blockchainTxHash: row.blockchainTxHash ?? null,
 })
 
 const mapOvertimeRow = (

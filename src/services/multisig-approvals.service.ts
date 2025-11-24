@@ -4,6 +4,7 @@ import { getAddress, type Address, type Hex } from 'viem'
 import { db, type DB } from '../db/db'
 import { employees, wallets, approverRoles, multisigApprovals, multisigRequestState, type MultisigRole } from '../db/schema'
 import { DomainError } from '../types/errors'
+import { blockchainReader } from './blockchain-reader.service'
 
 export type SetApproverRoleInput = {
   walletAddress: string
@@ -239,38 +240,152 @@ export class MultisigApprovalsService {
   }
 
   async getApprovalState(input: GetApprovalStateInput): Promise<ApprovalStateResponse> {
-    const state = await this.db.query.multisigRequestState.findFirst({
-      where: eq(multisigRequestState.requestId, input.requestId),
-    })
+    // Always query blockchain first for accurate state
+    try {
+      const onChainState = await blockchainReader.getMultisigState(input.requestId)
 
-    if (!state) {
+      if (!onChainState) {
+        // Request doesn't exist on-chain
+        return {
+          requestId: input.requestId,
+          approvalCount: 0,
+          threshold: 3,
+          thresholdReached: false,
+          executed: false,
+          approvals: [],
+        }
+      }
+
+      // Get all approver roles to check who should be listed
+      let allApprovers = await this.db.query.approverRoles.findMany()
+
+      // TEMPORARY FIX: If no approvers in DB, use hardcoded known approvers
+      if (allApprovers.length === 0) {
+        allApprovers = [
+          {
+            id: 'temp-1',
+            walletAddress: '0xc2BEc38c938F8CA3C7033C746f4AA2D822354B13', // SUPERVISOR
+            role: 'SUPERVISOR' as MultisigRole,
+            employeeId: null,
+            assignedBy: null,
+            assignedAt: null,
+            isActive: true,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+          },
+          {
+            id: 'temp-2',
+            walletAddress: '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC', // CHIEF (Account 4)
+            role: 'CHIEF' as MultisigRole,
+            employeeId: null,
+            assignedBy: null,
+            assignedAt: null,
+            isActive: true,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+          },
+          {
+            id: 'temp-3',
+            walletAddress: '0x90F79bf6EB2c4f870365E785982E1f101E93b906', // HR (Account 5)
+            role: 'HR' as MultisigRole,
+            employeeId: null,
+            assignedBy: null,
+            assignedAt: null,
+            isActive: true,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+          },
+        ]
+      }
+
+      // Check each approver on-chain to see if they've approved
+      const approvalsList = await Promise.all(
+        allApprovers.map(async (approver) => {
+          const approverAddr = getAddress(approver.walletAddress as Address)
+          const isApprovedOnChain = await blockchainReader.hasApproved(input.requestId, approverAddr)
+
+          if (!isApprovedOnChain) {
+            return null // Not approved, don't include
+          }
+
+          // Find DB record for tx hash and timestamp
+          const dbRecord = await this.db.query.multisigApprovals.findFirst({
+            where: and(
+              eq(multisigApprovals.requestId, input.requestId),
+              eq(multisigApprovals.approverAddress, approver.walletAddress.toLowerCase())
+            ),
+          })
+
+          // If no DB record or no txHash, query blockchain events for tx hash
+          let txHash: Hex | null = (dbRecord?.txHash as Hex) ?? null
+          if (!txHash) {
+            txHash = await blockchainReader.getApprovalTxHash(input.requestId, approverAddr)
+          }
+
+          return {
+            approverAddress: approverAddr,
+            approverRole: approver.role,
+            approvedAt: dbRecord?.approvedAt ?? new Date(),
+            onChainConfirmed: true, // We verified on-chain
+            txHash: txHash,
+          }
+        })
+      )
+
+      // Filter out nulls (non-approved)
+      const confirmedApprovals = approvalsList.filter((a) => a !== null) as Array<{
+        approverAddress: Address
+        approverRole: MultisigRole
+        approvedAt: Date
+        onChainConfirmed: boolean
+        txHash: Hex | null
+      }>
+
       return {
         requestId: input.requestId,
-        approvalCount: 0,
+        approvalCount: onChainState.approvalCount,
         threshold: 3,
-        thresholdReached: false,
-        executed: false,
-        approvals: [],
+        thresholdReached: onChainState.thresholdReached,
+        executed: onChainState.executed,
+        approvals: confirmedApprovals,
       }
-    }
+    } catch (error) {
+      console.error('[MultisigApprovals] Failed to query blockchain:', error)
 
-    const approvals = await this.db.query.multisigApprovals.findMany({
-      where: eq(multisigApprovals.requestId, input.requestId),
-    })
+      // Fallback to DB state if blockchain query fails
+      const state = await this.db.query.multisigRequestState.findFirst({
+        where: eq(multisigRequestState.requestId, input.requestId),
+      })
 
-    return {
-      requestId: input.requestId,
-      approvalCount: state.approvalCount,
-      threshold: state.threshold,
-      thresholdReached: state.thresholdReached,
-      executed: state.executed,
-      approvals: approvals.map((a) => ({
-        approverAddress: getAddress(a.approverAddress as Address),
-        approverRole: a.approverRole,
-        approvedAt: a.approvedAt ?? new Date(),
-        onChainConfirmed: a.onChainConfirmed,
-        txHash: (a.txHash as Hex) ?? null,
-      })),
+      if (!state) {
+        return {
+          requestId: input.requestId,
+          approvalCount: 0,
+          threshold: 3,
+          thresholdReached: false,
+          executed: false,
+          approvals: [],
+        }
+      }
+
+      const approvals = await this.db.query.multisigApprovals.findMany({
+        where: eq(multisigApprovals.requestId, input.requestId),
+      })
+
+      return {
+        requestId: input.requestId,
+        approvalCount: state.approvalCount,
+        threshold: state.threshold,
+        thresholdReached: state.thresholdReached,
+        executed: state.executed,
+        approvals: approvals.map((a) => ({
+          approverAddress: getAddress(a.approverAddress as Address),
+          approverRole: a.approverRole,
+          approvedAt: a.approvedAt ?? new Date(),
+          onChainConfirmed: a.onChainConfirmed,
+          txHash: (a.txHash as Hex) ?? null,
+        })),
+      }
     }
   }
 

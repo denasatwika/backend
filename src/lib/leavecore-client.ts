@@ -14,6 +14,13 @@ export enum LeaveRequestStatus {
   REJECTED = 5,
 }
 
+export enum LeaveType {
+  NONE = 0,
+  CUTI = 1,
+  SAKIT = 2,
+  IZIN = 3,
+}
+
 const LEAVE_CORE_ABI = [
   {
     type: 'function',
@@ -21,6 +28,8 @@ const LEAVE_CORE_ABI = [
     inputs: [
       { name: 'requestId', type: 'bytes32' },
       { name: 'docHash', type: 'bytes32' },
+      { name: 'leaveType', type: 'uint8' },
+      { name: 'leaveDays', type: 'uint32' },
     ],
     outputs: [],
     stateMutability: 'nonpayable',
@@ -70,6 +79,8 @@ const LEAVE_CORE_ABI = [
           { name: 'createdAt', type: 'uint64' },
           { name: 'executedAt', type: 'uint64' },
           { name: 'status', type: 'uint8' },
+          { name: 'leaveType', type: 'uint8' },
+          { name: 'leaveDays', type: 'uint32' },
         ],
       },
     ],
@@ -81,6 +92,8 @@ const LEAVE_CORE_ABI = [
     inputs: [
       { name: 'requestId', type: 'bytes32', indexed: true },
       { name: 'requester', type: 'address', indexed: true },
+      { name: 'leaveType', type: 'uint8', indexed: false },
+      { name: 'leaveDays', type: 'uint32', indexed: false },
     ],
   },
   {
@@ -125,11 +138,15 @@ export type RequestMeta = {
   createdAt: bigint
   executedAt: bigint
   status: LeaveRequestStatus
+  leaveType: LeaveType
+  leaveDays: number
 }
 
 export type RequestCreatedEvent = {
   requestId: Hex
   requester: Address
+  leaveType: LeaveType
+  leaveDays: number
   transactionHash: Hash
 }
 
@@ -184,6 +201,8 @@ export class LeaveCoreClient {
         createdAt: bigint
         executedAt: bigint
         status: number
+        leaveType: number
+        leaveDays: number
       }
 
       // If status is NONE, the request doesn't exist
@@ -197,6 +216,8 @@ export class LeaveCoreClient {
         createdAt: result.createdAt,
         executedAt: result.executedAt,
         status: result.status as LeaveRequestStatus,
+        leaveType: result.leaveType as LeaveType,
+        leaveDays: result.leaveDays,
       }
     } catch (error) {
       return null
@@ -208,13 +229,18 @@ export class LeaveCoreClient {
     return meta !== null && meta.status !== LeaveRequestStatus.NONE
   }
 
-  async createRequest(input: { requestId: Hex; docHash: Hex }): Promise<Hash> {
+  async createRequest(input: {
+    requestId: Hex
+    docHash: Hex
+    leaveType: LeaveType
+    leaveDays: number
+  }): Promise<Hash> {
     try {
       return await this.walletClient.writeContract({
         address: this.config.leaveCoreAddress,
         abi: LEAVE_CORE_ABI,
         functionName: 'createRequest',
-        args: [input.requestId, input.docHash],
+        args: [input.requestId, input.docHash, input.leaveType, input.leaveDays],
         account: this.relayerAccount,
         chain: this.chain,
       })
