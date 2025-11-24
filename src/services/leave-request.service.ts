@@ -52,6 +52,7 @@ export type LeaveApprovalView = {
   signatureV: number | null
   signedAt: string | null
   decidedAt: string | null
+  blockchainTxHash: string | null
   requesterId: string | null
   requesterName: string | null
   requesterDepartment: string | null
@@ -286,6 +287,7 @@ export class LeaveRequestService {
       signatureV: row.signatureV ?? null,
       signedAt: this.asDateTimeString(row.signedAt),
       decidedAt: this.asDateTimeString(row.decidedAt),
+      blockchainTxHash: row.blockchainTxHash ?? null,
       requesterId: meta?.requesterId ?? null,
       requesterName: meta?.requesterName ?? null,
       requesterDepartment: meta?.requesterDepartment ?? null,

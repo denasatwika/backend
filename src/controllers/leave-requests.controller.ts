@@ -13,7 +13,7 @@ import {
 import { MetaTransactionService } from '../services/meta-transaction.service'
 import { getEnv } from '../config/env'
 import { keccak256, encodeAbiParameters, getAddress, createPublicClient, http, toHex, type Address, type Hex } from 'viem'
-import { encodeCreateRequest } from '../lib/chain/encode'
+import { encodeCreateRequest, leaveTypeToNumber } from '../lib/chain/encode'
 import { getChainConfig } from '../config/chain'
 import { db } from '../db/db'
 import { leaveRequests, wallets, leaveChainRequests } from '../db/schema'
@@ -290,6 +290,8 @@ export class LeaveRequestsController {
     const calldata = encodeCreateRequest({
       requestId: onChainRequestId,
       docHash,
+      leaveType: leaveTypeToNumber(leaveRequest.leaveType),
+      leaveDays: leaveRequest.leaveDays,
     })
 
     const env = getEnv()

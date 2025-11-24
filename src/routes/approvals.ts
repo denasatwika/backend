@@ -535,20 +535,37 @@ export function registerApprovalRoutes(app: OpenAPIHono<{ Variables: AuthVariabl
       // Submit the meta-transaction to blockchain
       const result = await metaService.submit(payload)
 
-      // If approvalId is provided, update the database with blockchain tx hash
+      // If approvalId is provided, update the database with blockchain tx hash and status
       if (payload.approvalId) {
         try {
+          // First, fetch the approval to get requestType and requestId for sync
+          const [approval] = await db
+            .select()
+            .from(approvals)
+            .where(eq(approvals.id, payload.approvalId))
+
+          if (!approval) {
+            throw new Error(`Approval ${payload.approvalId} not found`)
+          }
+
+          const now = new Date()
           await db
             .update(approvals)
             .set({
+              status: 'APPROVED',
+              decidedAt: now,
               blockchainTxHash: result.txHash,
-              blockchainConfirmedAt: new Date(),
+              blockchainConfirmedAt: now,
               blockchainSynced: true,
-              updatedAt: new Date(),
+              updatedAt: now,
             })
             .where(eq(approvals.id, payload.approvalId))
 
-          console.log(`[Approvals] Updated approval ${payload.approvalId} with tx ${result.txHash}`)
+          console.log(`[Approvals] Updated approval ${payload.approvalId} with tx ${result.txHash} - Status set to APPROVED`)
+
+          // Sync the parent request status (e.g., PENDING → APPROVED when all approvals complete)
+          await syncRequestStatus(approval.requestType, approval.requestId)
+          console.log(`[Approvals] Synced request status for ${approval.requestType}:${approval.requestId}`)
         } catch (error) {
           console.error(`[Approvals] Failed to update approval ${payload.approvalId}:`, error)
           // Don't fail the request if database update fails - blockchain tx already succeeded

@@ -2,7 +2,7 @@ import { encodeFunctionData, parseAbi } from 'viem'
 
 // LeaveCore contract ABI - manages leave request lifecycle
 const leaveCoreAbi = parseAbi([
-  'function createRequest(bytes32 requestId, bytes32 docHash)',
+  'function createRequest(bytes32 requestId, bytes32 docHash, uint8 leaveType, uint32 leaveDays)',
   'function markPartiallyApproved(bytes32 requestId)',
   'function markApproved(bytes32 requestId)',
   'function execute(bytes32 requestId)',
@@ -14,15 +14,40 @@ const companyMultisigAbi = parseAbi([
   'function collectApproval(bytes32 requestId, address signer, uint8 role)',
 ])
 
+// LeaveType enum mapping (matches Solidity enum)
+export enum LeaveType {
+  NONE = 0,
+  CUTI = 1,
+  SAKIT = 2,
+  IZIN = 3,
+}
+
+// Helper to convert string leave type to enum number
+export function leaveTypeToNumber(leaveType: string): 1 | 2 | 3 {
+  const normalized = leaveType.toLowerCase()
+  switch (normalized) {
+    case 'cuti':
+      return LeaveType.CUTI
+    case 'sakit':
+      return LeaveType.SAKIT
+    case 'izin':
+      return LeaveType.IZIN
+    default:
+      throw new Error(`Invalid leave type: ${leaveType}`)
+  }
+}
+
 // Create a new leave request on LeaveCore
 export const encodeCreateRequest = (params: {
   requestId: `0x${string}`
   docHash: `0x${string}`
+  leaveType: 1 | 2 | 3
+  leaveDays: number
 }) => {
   return encodeFunctionData({
     abi: leaveCoreAbi,
     functionName: 'createRequest',
-    args: [params.requestId, params.docHash],
+    args: [params.requestId, params.docHash, params.leaveType, params.leaveDays],
   })
 }
 

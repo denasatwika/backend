@@ -20,26 +20,28 @@ import { registerMetaRoutes } from './routes/meta'
 import { registerAttendanceRoutes } from './routes/attendance'
 import { registerMultisigApprovalsRoutes } from './routes/multisig-approvals'
 import { registerBlockchainSyncRoutes } from './routes/blockchain-sync'
-// OLD WORKER (SimpleLeaveBook) - DISABLED - Using new gasless forwarder system instead
-// import { startLeaveChainWorkers } from './workers/leave-chain-workers'
-// import { getLeaveBookConfig } from './config/leavebook'
+import { BlockchainEventListenerService } from './services/blockchain-event-listener.service'
 
 const env = getEnv()
-// OLD WORKER - DISABLED
-// getLeaveBookConfig()
-// const stopLeaveChainWorkers = startLeaveChainWorkers()
 
-// OLD WORKER CLEANUP - DISABLED
-// if (typeof process !== 'undefined' && typeof process.on === 'function') {
-//   let stopped = false
-//   const shutdown = () => {
-//     if (stopped) return
-//     stopped = true
-//     stopLeaveChainWorkers()
-//   }
-//   process.on('SIGINT', shutdown)
-//   process.on('SIGTERM', shutdown)
-// }
+// Start blockchain event listener for automatic sync
+const eventListener = new BlockchainEventListenerService()
+eventListener.start().catch((error) => {
+  console.error('[Startup] Failed to start blockchain event listener:', error)
+})
+
+// Graceful shutdown
+if (typeof process !== 'undefined' && typeof process.on === 'function') {
+  let stopped = false
+  const shutdown = () => {
+    if (stopped) return
+    stopped = true
+    console.log('[Shutdown] Stopping blockchain event listener...')
+    eventListener.stop()
+  }
+  process.on('SIGINT', shutdown)
+  process.on('SIGTERM', shutdown)
+}
 
 const app = new OpenAPIHono<{ Variables: AuthVariables }>()
 
