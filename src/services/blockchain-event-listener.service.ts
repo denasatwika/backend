@@ -5,6 +5,7 @@ import { db } from '../db/db'
 import { leaveRequests, approvals } from '../db/schema'
 import { eq } from 'drizzle-orm'
 import { blockchainReader, RequestStatus } from './blockchain-reader.service'
+import { websocketService } from './websocket.service'
 
 type EventHandler = (log: Log) => Promise<void>
 
@@ -81,7 +82,10 @@ export class BlockchainEventListenerService {
     await Promise.all([
       this.processRequestCreatedEvents(fromBlock, toBlock),
       this.processRequestApprovedEvents(fromBlock, toBlock),
+      this.processRequestExecutedEvents(fromBlock, toBlock),
       this.processApprovalCollectedEvents(fromBlock, toBlock),
+      this.processRejectionCollectedEvents(fromBlock, toBlock),
+      this.processTokensRefundedEvents(fromBlock, toBlock),
     ])
   }
 
@@ -128,6 +132,63 @@ export class BlockchainEventListenerService {
       }
     } catch (error) {
       console.error('[BlockchainEventListener] Error processing RequestApproved:', error)
+    }
+  }
+
+  /**
+   * Handler for RequestExecuted event
+   */
+  private async handleRequestExecuted(log: Log) {
+    const { args, transactionHash } = log as any
+    const requestId = args.requestId as Hex
+
+    console.log(`[BlockchainEventListener] RequestExecuted: ${requestId}`)
+
+    // Read current blockchain state
+    const blockchainState = await blockchainReader.getLeaveRequest(requestId)
+    if (!blockchainState) return
+
+    const statusString = blockchainReader.statusToString(blockchainState.status)
+
+    // Update leave request status to EXECUTED
+    try {
+      await db
+        .update(leaveRequests)
+        .set({
+          blockchainStatus: statusString,
+          status: 'EXECUTED',
+          updatedAt: new Date(),
+        })
+        .where(eq(leaveRequests.blockchainTxHash, transactionHash))
+
+      console.log(`[BlockchainEventListener] Updated request status to ${statusString}`)
+
+      // Send WebSocket notification
+      websocketService.notifyRequestExecuted(requestId)
+    } catch (error) {
+      console.error('[BlockchainEventListener] Error updating executed request:', error)
+    }
+  }
+
+  /**
+   * Handle RequestExecuted events from LeaveCore
+   */
+  private async processRequestExecutedEvents(fromBlock: bigint, toBlock: bigint) {
+    if (!this.chainConfig.leaveCoreAddress) return
+
+    try {
+      const logs = await this.client.getLogs({
+        address: this.chainConfig.leaveCoreAddress as Address,
+        event: parseAbiItem('event RequestExecuted(bytes32 indexed requestId)'),
+        fromBlock,
+        toBlock,
+      })
+
+      for (const log of logs) {
+        await this.handleRequestExecuted(log)
+      }
+    } catch (error) {
+      console.error('[BlockchainEventListener] Error processing RequestExecuted:', error)
     }
   }
 
@@ -214,6 +275,9 @@ export class BlockchainEventListenerService {
         .where(eq(leaveRequests.blockchainTxHash, transactionHash))
 
       console.log(`[BlockchainEventListener] Updated request status to ${statusString}`)
+
+      // Send WebSocket notification
+      websocketService.notifyRequestApproved(requestId)
     } catch (error) {
       console.error('[BlockchainEventListener] Error updating request status:', error)
     }
@@ -248,9 +312,150 @@ export class BlockchainEventListenerService {
         .where(eq(approvals.blockchainTxHash, transactionHash))
 
       console.log(`[BlockchainEventListener] Updated approval for ${signer}`)
+
+      // Send WebSocket notification
+      websocketService.notifyApprovalCollected(requestId, signer, role)
+
+      // Also get current approval count and notify
+      try {
+        const approvalState = await blockchainReader.getMultisigApprovalState(requestId)
+        if (approvalState) {
+          websocketService.notifyApprovalCountUpdate(
+            requestId,
+            Number(approvalState.approvalCount),
+            Number(approvalState.threshold),
+          )
+        }
+      } catch (err) {
+        console.error('[BlockchainEventListener] Error reading approval count:', err)
+      }
     } catch (error) {
       console.error('[BlockchainEventListener] Error updating approval:', error)
     }
+  }
+
+  /**
+   * Handle RejectionCollected events from CompanyMultisig
+   */
+  private async processRejectionCollectedEvents(fromBlock: bigint, toBlock: bigint) {
+    if (!this.chainConfig.companyMultisigAddress) return
+
+    try {
+      const logs = await this.client.getLogs({
+        address: this.chainConfig.companyMultisigAddress as Address,
+        event: parseAbiItem(
+          'event RejectionCollected(bytes32 indexed requestId, address indexed rejector, uint8 indexed role, string reason)',
+        ),
+        fromBlock,
+        toBlock,
+      })
+
+      for (const log of logs) {
+        await this.handleRejectionCollected(log)
+      }
+    } catch (error) {
+      console.error('[BlockchainEventListener] Error processing RejectionCollected:', error)
+    }
+  }
+
+  /**
+   * Handler for RejectionCollected event
+   */
+  private async handleRejectionCollected(log: Log) {
+    const { args, transactionHash } = log as any
+
+    const requestId = args.requestId as Hex
+    const rejector = args.rejector as Address
+    const role = args.role
+    const reason = args.reason as string
+
+    console.log(`[BlockchainEventListener] RejectionCollected: ${requestId} by ${rejector} (role ${role}) - Reason: ${reason}`)
+
+    // Update leave request status to REJECTED
+    try {
+      // Read current blockchain state
+      const blockchainState = await blockchainReader.getLeaveRequest(requestId)
+      if (blockchainState) {
+        const statusString = blockchainReader.statusToString(blockchainState.status)
+
+        await db
+          .update(leaveRequests)
+          .set({
+            blockchainStatus: statusString,
+            status: 'REJECTED',
+            updatedAt: new Date(),
+          })
+          .where(eq(leaveRequests.blockchainTxHash, transactionHash))
+
+        console.log(`[BlockchainEventListener] Updated request status to REJECTED`)
+      }
+
+      // Update approval record (rejection is stored in same table with status='REJECTED')
+      await db
+        .update(approvals)
+        .set({
+          blockchainTxHash: transactionHash,
+          blockchainConfirmedAt: new Date(),
+          blockchainSynced: true,
+          status: 'REJECTED',
+          decidedAt: new Date(),
+          updatedAt: new Date(),
+        })
+        .where(eq(approvals.blockchainTxHash, transactionHash))
+
+      console.log(`[BlockchainEventListener] Updated rejection for ${rejector}`)
+
+      // Send WebSocket notification
+      websocketService.notifyRequestRejected(requestId, reason)
+    } catch (error) {
+      console.error('[BlockchainEventListener] Error updating rejection:', error)
+    }
+  }
+
+  /**
+   * Handle TokensRefunded events from LeaveCore
+   */
+  private async processTokensRefundedEvents(fromBlock: bigint, toBlock: bigint) {
+    if (!this.chainConfig.leaveCoreAddress) return
+
+    try {
+      const logs = await this.client.getLogs({
+        address: this.chainConfig.leaveCoreAddress as Address,
+        event: parseAbiItem(
+          'event TokensRefunded(bytes32 indexed requestId, address indexed requester, uint256 amount)',
+        ),
+        fromBlock,
+        toBlock,
+      })
+
+      for (const log of logs) {
+        await this.handleTokensRefunded(log)
+      }
+    } catch (error) {
+      console.error('[BlockchainEventListener] Error processing TokensRefunded:', error)
+    }
+  }
+
+  /**
+   * Handler for TokensRefunded event
+   */
+  private async handleTokensRefunded(log: Log) {
+    const { args, transactionHash } = log as any
+
+    const requestId = args.requestId as Hex
+    const requester = args.requester as Address
+    const amount = args.amount
+
+    console.log(
+      `[BlockchainEventListener] TokensRefunded: ${requestId} - ${amount} tokens refunded to ${requester}`,
+    )
+
+    // The refund happens when a request is rejected, so the status should already be REJECTED
+    // We just log this for tracking purposes - no database update needed since rejection already handled it
+    console.log(`[BlockchainEventListener] Token refund processed for request ${requestId}`)
+
+    // Send WebSocket notification
+    websocketService.notifyTokensRefunded(requestId, requester, Number(amount))
   }
 }
 

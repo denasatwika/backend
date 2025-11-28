@@ -41,6 +41,16 @@ export type RecordApprovalInput = {
   txHash?: Hex
 }
 
+export type RecordRejectionInput = {
+  requestId: Hex
+  rejectorAddress: Address
+  rejectorRole: MultisigRole
+  reason: string
+  signature?: Hex
+  leaveRequestId?: string
+  txHash?: Hex
+}
+
 export class MultisigApprovalsService {
   private readonly db: DB
 
@@ -236,6 +246,94 @@ export class MultisigApprovalsService {
     return {
       id: approval.id,
       requestId: approval.requestId,
+    }
+  }
+
+  async recordRejection(input: RecordRejectionInput): Promise<{ id: string; requestId: string }> {
+    const normalizedAddress = getAddress(input.rejectorAddress).toLowerCase()
+
+    // Validate reason
+    if (!input.reason || input.reason.length === 0) {
+      throw new DomainError('Rejection reason is required', 400)
+    }
+    if (input.reason.length > 500) {
+      throw new DomainError('Rejection reason too long (max 500 chars)', 400)
+    }
+
+    // Check if already rejected
+    const existingState = await this.db.query.multisigRequestState.findFirst({
+      where: eq(multisigRequestState.requestId, input.requestId),
+    })
+
+    if (existingState?.rejected) {
+      throw new DomainError('Request already rejected', 409)
+    }
+
+    // Check if already approved
+    if (existingState?.thresholdReached) {
+      throw new DomainError('Cannot reject approved request', 409)
+    }
+
+    // Check if this rejector already has a record (approval or rejection)
+    const existingRecord = await this.db.query.multisigApprovals.findFirst({
+      where: and(
+        eq(multisigApprovals.requestId, input.requestId),
+        eq(multisigApprovals.approverAddress, normalizedAddress)
+      ),
+    })
+
+    if (existingRecord) {
+      throw new DomainError('This approver has already responded to this request', 409)
+    }
+
+    // Record rejection in multisig_approvals table
+    const [rejection] = await this.db
+      .insert(multisigApprovals)
+      .values({
+        requestId: input.requestId,
+        leaveRequestId: input.leaveRequestId ?? null,
+        approverAddress: normalizedAddress,
+        approverRole: input.rejectorRole,
+        status: 'REJECTED',
+        rejectionReason: input.reason,
+        signature: input.signature ?? null,
+        txHash: input.txHash ?? null,
+        onChainConfirmed: input.txHash ? true : false,
+      })
+      .returning()
+
+    // Update or create request state
+    if (!existingState) {
+      await this.db
+        .insert(multisigRequestState)
+        .values({
+          requestId: input.requestId,
+          leaveRequestId: input.leaveRequestId ?? null,
+          approvalCount: 0,
+          threshold: 3,
+          rejected: true,
+          rejectedBy: normalizedAddress,
+          rejectionReason: input.reason,
+          rejectedAt: new Date(),
+          executed: true, // Mark as executed to prevent further approvals
+        })
+    } else {
+      await this.db
+        .update(multisigRequestState)
+        .set({
+          rejected: true,
+          rejectedBy: normalizedAddress,
+          rejectionReason: input.reason,
+          rejectedAt: new Date(),
+          executed: true, // Mark as executed to prevent further approvals
+          updatedAt: new Date(),
+        })
+        .where(eq(multisigRequestState.id, existingState.id))
+    }
+
+    return {
+      id: rejection.id,
+      requestId: rejection.requestId,
     }
   }
 

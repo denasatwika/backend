@@ -66,6 +66,21 @@ export const RecordApprovalResponseSchema = z.object({
   requestId: hexSchema,
 })
 
+export const RecordRejectionRequestSchema = z.object({
+  requestId: hexSchema,
+  rejectorAddress: addressSchema,
+  rejectorRole: multisigRoleSchema,
+  reason: z.string().min(1, 'Rejection reason is required').max(500, 'Rejection reason too long (max 500 chars)'),
+  signature: hexSchema.optional(),
+  leaveRequestId: z.string().uuid().optional(),
+  txHash: hexSchema.optional(),
+})
+
+export const RecordRejectionResponseSchema = z.object({
+  id: z.string().uuid(),
+  requestId: hexSchema,
+})
+
 export class MultisigApprovalsController {
   private readonly service: MultisigApprovalsService
 
@@ -129,5 +144,21 @@ export class MultisigApprovalsController {
     })
 
     return c.json(RecordApprovalResponseSchema.parse(result))
+  }
+
+  recordRejection = async (c: Context) => {
+    const payload = (c.req as any).valid?.('json') ?? RecordRejectionRequestSchema.parse(await c.req.json())
+
+    const result = await this.service.recordRejection({
+      requestId: payload.requestId as `0x${string}`,
+      rejectorAddress: payload.rejectorAddress as `0x${string}`,
+      rejectorRole: payload.rejectorRole,
+      reason: payload.reason,
+      signature: payload.signature as `0x${string}` | undefined,
+      leaveRequestId: payload.leaveRequestId,
+      txHash: payload.txHash as `0x${string}` | undefined,
+    })
+
+    return c.json(RecordRejectionResponseSchema.parse(result))
   }
 }

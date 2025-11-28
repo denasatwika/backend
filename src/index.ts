@@ -20,7 +20,10 @@ import { registerMetaRoutes } from './routes/meta'
 import { registerAttendanceRoutes } from './routes/attendance'
 import { registerMultisigApprovalsRoutes } from './routes/multisig-approvals'
 import { registerBlockchainSyncRoutes } from './routes/blockchain-sync'
+import { registerWebSocketRoutes } from './routes/websocket'
 import { BlockchainEventListenerService } from './services/blockchain-event-listener.service'
+import { websocketService } from './services/websocket.service'
+import { createServer } from 'http'
 
 const env = getEnv()
 
@@ -36,8 +39,9 @@ if (typeof process !== 'undefined' && typeof process.on === 'function') {
   const shutdown = () => {
     if (stopped) return
     stopped = true
-    console.log('[Shutdown] Stopping blockchain event listener...')
+    console.log('[Shutdown] Stopping services...')
     eventListener.stop()
+    websocketService.shutdown()
   }
   process.on('SIGINT', shutdown)
   process.on('SIGTERM', shutdown)
@@ -78,6 +82,7 @@ app.doc('/openapi.json', {
     { name: 'Chain' },
     { name: 'Multisig' },
     { name: 'Blockchain Sync' },
+    { name: 'WebSocket' },
     { name: 'Auth' },
     { name: 'Employees' },
     { name: 'Departments' },
@@ -92,6 +97,7 @@ app.doc('/openapi.json', {
   ],
   'x-tagGroups': [
     { name: 'Chain', tags: ['Chain', 'Multisig', 'Blockchain Sync'] },
+    { name: 'Real-Time', tags: ['WebSocket'] },
     { name: 'Auth', tags: ['Auth'] },
     { name: 'Core', tags: ['Employees', 'Departments', 'Wallets', 'Attendance'] },
     { name: 'Processes', tags: ['Requests', 'Overtime Requests', 'Leave Requests', 'Approvals', 'Uploads'] },
@@ -113,6 +119,7 @@ registerAuthRoutes(app)
 registerMetaRoutes(app)
 registerMultisigApprovalsRoutes(app)
 registerBlockchainSyncRoutes(app)
+registerWebSocketRoutes(app)
 registerEmployeeRoutes(app)
 registerDepartmentRoutes(app)
 registerWalletRoutes(app)
@@ -123,6 +130,30 @@ registerLeaveRequestRoutes(app)
 registerApprovalRoutes(app)
 registerAdminDashboardRoutes(app)
 registerUploadRoutes(app)
+
+// Create HTTP server for WebSocket integration
+const server = createServer((req, res) => {
+  // Handle regular HTTP requests through Hono
+  app.fetch(req as any).then((response) => {
+    res.statusCode = response.status
+    response.headers.forEach((value, key) => {
+      res.setHeader(key, value)
+    })
+    response.arrayBuffer().then((buffer) => {
+      res.end(Buffer.from(buffer))
+    })
+  })
+})
+
+// Initialize WebSocket server
+websocketService.initialize(server)
+
+// Start server
+server.listen(env.PORT, () => {
+  console.log(`[Server] HTTP + WebSocket server running on port ${env.PORT}`)
+  console.log(`[Server] API docs: http://localhost:${env.PORT}/docs`)
+  console.log(`[Server] WebSocket: ws://localhost:${env.PORT}`)
+})
 
 export default {
   port: env.PORT,

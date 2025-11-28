@@ -41,12 +41,12 @@ export async function seedWallets() {
       walletType: "metamask",
     },
     {
-      employeeEmail: "dedi.lead@example.com",
-      address: "0x4444444444444444444444444444444444444444",
+      employeeEmail: "fparanso@example.com",
+      address: "0xeb07640ebb9e99d4a7b88ba2b476ad35d80b1224",
       isPrimary: false,
       isVerified: false,
-      nickname: "Dedi Backup",
-      walletType: "walletconnect",
+      nickname: "Anzo",
+      walletType: "metamask",
     },
     {
       employeeEmail: "greatta.agatha@example.com",

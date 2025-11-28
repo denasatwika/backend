@@ -59,6 +59,7 @@ const rawEnv = {
   COMPANY_MULTISIG_ADDRESS: runtimeEnv?.COMPANY_MULTISIG_ADDRESS ?? processEnv.COMPANY_MULTISIG_ADDRESS,
   RELAYER_PRIVATE_KEY: runtimeEnv?.RELAYER_PRIVATE_KEY ?? processEnv.RELAYER_PRIVATE_KEY,
   RELAYER_ADDRESS: runtimeEnv?.RELAYER_ADDRESS ?? processEnv.RELAYER_ADDRESS,
+  CUTI_TOKEN_ADDRESS: runtimeEnv?.CUTI_TOKEN_ADDRESS ?? processEnv.CUTI_TOKEN_ADDRESS,
 }
 
 const EnvSchema = z.object({
@@ -84,6 +85,7 @@ const EnvSchema = z.object({
   COMPANY_MULTISIG_ADDRESS: z.string().optional(),
   RELAYER_PRIVATE_KEY: z.string().optional(),
   RELAYER_ADDRESS: z.string().optional(),
+  CUTI_TOKEN_ADDRESS: z.string().optional(),
 })
 
 export type AppEnv = z.infer<typeof EnvSchema>

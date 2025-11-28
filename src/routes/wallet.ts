@@ -9,6 +9,8 @@ import { createPublicClient, formatUnits, getAddress, http, isAddress } from 'vi
 
 import { db } from '../db/db'
 import { employees, wallets } from '../db/schema'
+import { getEnv } from '../config/env'
+import { cutiTokenAbi } from '../lib/abis/cutiToken'
 
 type WalletRow = InferSelectModel<typeof wallets>
 
@@ -38,15 +40,15 @@ const WalletCreate = z
 
 const WalletUpdate = WalletCreate.partial().omit({ employeeId: true, address: true })
 
-const TOKEN_DECIMALS = 18
-const TOKEN_SYMBOL = 'KPGT'
-const MANDALA_RPC = 'https://rpc1.paseo.mandalachain.io'
+const env = getEnv()
+const TOKEN_DECIMALS = 0
+const TOKEN_SYMBOL = 'CUTI'
+const CUTI_TOKEN_ADDRESS = (env.CUTI_TOKEN_ADDRESS || '0x5FbDB2315678afecb367f032d93F642f64180aa3') as `0x${string}`
+const ANVIL_RPC = env.RPC_URL || 'http://127.0.0.1:8545'
 
-const mandalaClient = MANDALA_RPC
-    ? createPublicClient({
-        transport: http(MANDALA_RPC),
-    })
-    : null
+const anvilClient = createPublicClient({
+    transport: http(ANVIL_RPC),
+})
 
 const mapWallet = (row: WalletRow) => ({
     id: row.id,
@@ -260,8 +262,8 @@ export function registerWalletRoutes(app: OpenAPIHono<{ Variables: AuthVariables
                 return c.json({ error: 'Alamat wallet tidak valid' }, 400)
             }
 
-            if (!mandalaClient) {
-                return c.json({ error: 'Mandala RPC endpoint not configured' }, 502)
+            if (!anvilClient) {
+                return c.json({ error: 'Anvil RPC endpoint not configured' }, 502)
             }
 
             // Check cache first
@@ -273,9 +275,14 @@ export function registerWalletRoutes(app: OpenAPIHono<{ Variables: AuthVariables
             }
 
             try {
-                const wei = await mandalaClient.getBalance({ address: checksum as `0x${string}` })
-                const value = wei.toString()
-                const formatted = formatUnits(wei, TOKEN_DECIMALS)
+                const balance = await anvilClient.readContract({
+                    address: CUTI_TOKEN_ADDRESS,
+                    abi: cutiTokenAbi,
+                    functionName: 'balanceOf',
+                    args: [checksum as `0x${string}`],
+                }) as bigint
+                const value = balance.toString()
+                const formatted = formatUnits(balance, TOKEN_DECIMALS)
 
                 const responseData = {
                     address: checksum.toLowerCase(),

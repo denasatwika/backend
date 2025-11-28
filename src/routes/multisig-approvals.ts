@@ -7,6 +7,8 @@ import {
   GetApprovalStateResponseSchema,
   RecordApprovalRequestSchema,
   RecordApprovalResponseSchema,
+  RecordRejectionRequestSchema,
+  RecordRejectionResponseSchema,
 } from '../controllers/multisig-approvals.controller'
 import type { AuthVariables } from '../types/hono'
 
@@ -87,5 +89,27 @@ export const registerMultisigApprovalsRoutes = (app: OpenAPIHono<{ Variables: Au
       },
     },
     (c) => controller.recordApproval(c)
+  )
+
+  // Record a rejection
+  app.openapi(
+    {
+      method: 'post',
+      path: '/multisig/rejections',
+      tags: ['Multisig'],
+      request: {
+        body: {
+          required: true,
+          content: { 'application/json': { schema: RecordRejectionRequestSchema } },
+        },
+      },
+      responses: {
+        200: {
+          description: 'Rejection recorded successfully',
+          content: { 'application/json': { schema: RecordRejectionResponseSchema } },
+        },
+      },
+    },
+    (c) => controller.recordRejection(c)
   )
 }

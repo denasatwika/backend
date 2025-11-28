@@ -351,6 +351,17 @@ export class LeaveRequestsController {
             })
 
             if (recentLeave) {
+              // Update leave request with transaction hash
+              await db
+                .update(leaveRequests)
+                .set({
+                  blockchainTxHash: txHash,
+                  updatedAt: new Date(),
+                })
+                .where(eq(leaveRequests.id, recentLeave.id))
+
+              console.log('[leave-meta:submit] Updated leave request with txHash:', txHash)
+
               // Wait for transaction and extract requestId from event
               const chainConfig = getChainConfig()
               const publicClient = createPublicClient({
