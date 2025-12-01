@@ -7,6 +7,7 @@
     "db:studio": "drizzle-kit studio",
     "db:seed": "bun run ./script/seed.script.ts",
     "db:reset": "bun run ./script/reset-db.script.ts full",
+    "blockchain:setup": "bun run ./script/setup-all-blockchain.ts",
     "test": "bun test"
   },
   "dependencies": {

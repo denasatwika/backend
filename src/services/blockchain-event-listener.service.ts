@@ -2,7 +2,7 @@ import { createPublicClient, http, parseAbiItem, type Address, type Hex, type Lo
 import { localhost } from 'viem/chains'
 import { getChainConfig } from '../config/chain'
 import { db } from '../db/db'
-import { leaveRequests, approvals } from '../db/schema'
+import { leaveRequests, approvals, multisigRequestState } from '../db/schema'
 import { eq } from 'drizzle-orm'
 import { blockchainReader, RequestStatus } from './blockchain-reader.service'
 import { websocketService } from './websocket.service'
@@ -344,7 +344,7 @@ export class BlockchainEventListenerService {
       const logs = await this.client.getLogs({
         address: this.chainConfig.companyMultisigAddress as Address,
         event: parseAbiItem(
-          'event RejectionCollected(bytes32 indexed requestId, address indexed rejector, uint8 indexed role, string reason)',
+          'event RejectionCollected(bytes32 indexed requestId, address indexed rejector, uint8 role, string reason)',
         ),
         fromBlock,
         toBlock,
@@ -373,11 +373,24 @@ export class BlockchainEventListenerService {
 
     // Update leave request status to REJECTED
     try {
+      // Query multisig_request_state to find leaveRequestId
+      const [requestState] = await db
+        .select()
+        .from(multisigRequestState)
+        .where(eq(multisigRequestState.requestId, requestId))
+        .limit(1)
+
+      if (!requestState?.leaveRequestId) {
+        console.warn(`[BlockchainEventListener] No multisig_request_state found for requestId ${requestId}`)
+        return
+      }
+
       // Read current blockchain state
       const blockchainState = await blockchainReader.getLeaveRequest(requestId)
       if (blockchainState) {
         const statusString = blockchainReader.statusToString(blockchainState.status)
 
+        // Update using leaveRequestId from multisig_request_state
         await db
           .update(leaveRequests)
           .set({
@@ -385,9 +398,9 @@ export class BlockchainEventListenerService {
             status: 'REJECTED',
             updatedAt: new Date(),
           })
-          .where(eq(leaveRequests.blockchainTxHash, transactionHash))
+          .where(eq(leaveRequests.id, requestState.leaveRequestId))
 
-        console.log(`[BlockchainEventListener] Updated request status to REJECTED`)
+        console.log(`[BlockchainEventListener] Updated request ${requestState.leaveRequestId} status to REJECTED`)
       }
 
       // Update approval record (rejection is stored in same table with status='REJECTED')
