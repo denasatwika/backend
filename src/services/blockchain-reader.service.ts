@@ -26,6 +26,7 @@ const COMPANY_MULTISIG_ABI = [
     inputs: [{ name: 'requestId', type: 'bytes32' }],
     outputs: [
       { name: 'approvals', type: 'uint32' },
+      { name: 'threshold', type: 'uint32' },
       { name: 'partialNotified', type: 'bool' },
       { name: 'thresholdReached', type: 'bool' },
       { name: 'executed', type: 'bool' },
@@ -80,6 +81,7 @@ export type LeaveRequestOnChain = {
 
 export type MultisigState = {
   approvalCount: number
+  threshold: number
   partialNotified: boolean
   thresholdReached: boolean
   executed: boolean
@@ -146,9 +148,10 @@ export class BlockchainReaderService {
 
       return {
         approvalCount: Number(result[0]),
-        partialNotified: result[1],
-        thresholdReached: result[2],
-        executed: result[3],
+        threshold: Number(result[1]),
+        partialNotified: result[2],
+        thresholdReached: result[3],
+        executed: result[4],
       }
     } catch (error) {
       console.error(`[BlockchainReader] Failed to read multisig state for ${requestId}:`, error)

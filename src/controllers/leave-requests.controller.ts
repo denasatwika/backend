@@ -426,19 +426,12 @@ export class LeaveRequestsController {
                     threshold,
                   })
 
-                  // Submit threshold initialization via meta-transaction
-                  // The relayer will call CompanyMultisig.initializeRequest() as owner
-                  const initResult = await this.metaService.submit({
-                    request: {
-                      from: getAddress(env.RELAYER_ADDRESS as Address),
-                      to: getAddress(env.COMPANY_MULTISIG_ADDRESS as Address),
-                      value: 0n,
-                      gas: 100000n,
-                      nonce: 0n, // Will be set by forwarder
-                      deadline: BigInt(Math.floor(Date.now() / 1000) + 3600),
-                      data: initData as Hex,
-                    },
-                    signature: '0x' as Hex, // Owner can submit without signature verification
+                  // Submit directly using relayer (owner) wallet; no user signature required
+                  const initResult = await this.metaService.submitDirectCall({
+                    to: getAddress(env.COMPANY_MULTISIG_ADDRESS as Address),
+                    data: initData as Hex,
+                    gas: 120000n,
+                    value: 0n,
                   })
 
                   console.log('[leave-meta:submit] Threshold initialized, txHash:', initResult.txHash)

@@ -321,6 +321,26 @@ export class MetaTransactionService {
     return { txHash }
   }
 
+  async submitDirectCall(input: { to: Address; data: Hex; gas?: bigint; value?: bigint }) {
+    if (!this.walletClient || !this.relayerAccount) {
+      throw new DomainError('Relayer private key or RPC URL not configured; cannot submit direct transaction', 500)
+    }
+
+    try {
+      const hash = await this.walletClient.sendTransaction({
+        account: this.relayerAccount,
+        chain: this.chain,
+        to: this.normaliseAddress(input.to),
+        data: input.data,
+        gas: input.gas ?? DEFAULT_GAS_LIMIT,
+        value: input.value ?? 0n,
+      })
+      return { txHash: hash }
+    } catch (error) {
+      throw new DomainError(error instanceof Error ? error.message : 'Failed to submit transaction', 500)
+    }
+  }
+
   private async submitDirect(request: ForwardRequest) {
     if (!this.walletClient || !this.relayerAccount) {
       throw new DomainError('Relayer private key or RPC URL not configured; cannot submit transaction', 500)

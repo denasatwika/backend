@@ -247,13 +247,22 @@ export class MultisigApprovalsService {
     })
 
     if (!state) {
+      let effectiveThreshold = 3
+      try {
+        const onChainState = await blockchainReader.getMultisigState(input.requestId)
+        if (onChainState?.threshold) {
+          effectiveThreshold = onChainState.threshold
+        }
+      } catch {
+        // ignore, fallback to default
+      }
       await this.db
         .insert(multisigRequestState)
         .values({
           requestId: input.requestId,
           leaveRequestId: input.leaveRequestId ?? null,
           approvalCount: 1,
-          threshold: 3,
+          threshold: effectiveThreshold,
           partialNotified: false,
           thresholdReached: false,
           executed: false,
@@ -359,13 +368,22 @@ export class MultisigApprovalsService {
     // Note: rejected/rejectedBy/rejectionReason/rejectedAt columns don't exist in database
     // Purpose of this record is to map requestId -> leaveRequestId for event listener
     if (!existingState) {
+      let effectiveThreshold = 3
+      try {
+        const onChainState = await blockchainReader.getMultisigState(input.requestId)
+        if (onChainState?.threshold) {
+          effectiveThreshold = onChainState.threshold
+        }
+      } catch {
+        // ignore, fallback
+      }
       await this.db
         .insert(multisigRequestState)
         .values({
           requestId: input.requestId,
           leaveRequestId: input.leaveRequestId ?? null,
           approvalCount: 0,
-          threshold: 3,
+          threshold: effectiveThreshold,
           executed: true, // Mark as executed to prevent further approvals
         })
     } else {
@@ -490,7 +508,7 @@ export class MultisigApprovalsService {
       return {
         requestId: input.requestId,
         approvalCount: onChainState.approvalCount,
-        threshold: 3,
+        threshold: onChainState.threshold ?? 3,
         thresholdReached: onChainState.thresholdReached,
         executed: onChainState.executed,
         approvals: confirmedApprovals,
