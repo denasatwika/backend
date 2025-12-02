@@ -97,8 +97,21 @@ export const planApprovals = async (executor: Executor, opts: { requesterId: str
     })
     .filter((item): item is { employeeId: string; stage: Stage; approverLevel: EmpLevel; isActive: boolean } => !!item)
     .filter((item) => item.isActive)
-    .filter((item) => LEVEL_ORDER[item.approverLevel] > requesterRank)
-    .filter((item) => item.employeeId !== requester.id)
+    .filter((item) => {
+      // Block self-approval
+      if (item.employeeId === requester.id) return false
+
+      const approverRank = LEVEL_ORDER[item.approverLevel]
+
+      // For EMPLOYEE: Only higher levels (preserve current behavior)
+      if (requesterLevel === 'EMPLOYEE') {
+        return approverRank > requesterRank
+      }
+
+      // For SUPERVISOR and HR: Allow CHIEF and HR levels (rank >= 2)
+      // This enables: SUPERVISOR → Chief + HR, HR → Chief (self excluded above)
+      return approverRank >= 2
+    })
     .sort((a, b) => a.stage - b.stage)
 
   if (filtered.length === 0) {

@@ -364,8 +364,6 @@ export const multisigApprovals = pgTable('multisig_approvals', {
         .references(() => leaveRequests.id, { onDelete: 'set null' }),
     approverAddress: varchar('approver_address', { length: 42 }).notNull(),
     approverRole: multisigRoleEnum('approver_role').notNull(),
-    status: varchar('status', { length: 10 }).notNull().default('APPROVED'), // 'APPROVED' | 'REJECTED'
-    rejectionReason: text('rejection_reason'),
     signature: text('signature'),
     txHash: varchar('tx_hash', { length: 66 }),
     approvedAt: timestamp('approved_at', { withTimezone: true }).defaultNow(),
@@ -375,7 +373,6 @@ export const multisigApprovals = pgTable('multisig_approvals', {
 }, (t) => [
     index('ix_multisig_approvals_request').on(t.requestId),
     index('ix_multisig_approvals_leave_request').on(t.leaveRequestId),
-    index('ix_multisig_approvals_status').on(t.status),
     uniqueIndex('ux_multisig_approvals_request_approver').on(
         t.requestId,
         sql`lower(${t.approverAddress})`
@@ -393,14 +390,9 @@ export const multisigRequestState = pgTable('multisig_request_state', {
     thresholdReached: boolean('threshold_reached').notNull().default(false),
     executed: boolean('executed').notNull().default(false),
     executeTxHash: varchar('execute_tx_hash', { length: 66 }),
-    rejected: boolean('rejected').notNull().default(false),
-    rejectedBy: varchar('rejected_by', { length: 42 }),
-    rejectionReason: text('rejection_reason'),
-    rejectedAt: timestamp('rejected_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow(),
 }, (t) => [
     uniqueIndex('ux_multisig_request_state_request_id').on(t.requestId),
     index('ix_multisig_request_state_leave_request').on(t.leaveRequestId),
-    index('ix_multisig_request_state_rejected').on(t.rejected),
 ])

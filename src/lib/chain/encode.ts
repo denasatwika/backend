@@ -12,6 +12,7 @@ const leaveCoreAbi = parseAbi([
 // CompanyMultisig contract ABI - collects approvals with role-based thresholds
 const companyMultisigAbi = parseAbi([
   'function collectApproval(bytes32 requestId, address signer, uint8 role)',
+  'function initializeRequest(bytes32 requestId, uint32 threshold)',
 ])
 
 // LeaveType enum mapping (matches Solidity enum)
@@ -106,6 +107,18 @@ export const encodeCollectApproval = (params: {
     abi: companyMultisigAbi,
     functionName: 'collectApproval',
     args: [params.requestId, params.signer, params.role],
+  })
+}
+
+// Initialize request threshold on CompanyMultisig
+export const encodeInitializeRequest = (params: {
+  requestId: `0x${string}`
+  threshold: number
+}) => {
+  return encodeFunctionData({
+    abi: companyMultisigAbi,
+    functionName: 'initializeRequest',
+    args: [params.requestId, params.threshold],
   })
 }
 

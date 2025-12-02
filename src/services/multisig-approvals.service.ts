@@ -2,7 +2,7 @@ import { eq, and, inArray } from 'drizzle-orm'
 import { getAddress, type Address, type Hex } from 'viem'
 
 import { db, type DB } from '../db/db'
-import { employees, wallets, approverRoles, multisigApprovals, multisigRequestState, type MultisigRole } from '../db/schema'
+import { employees, wallets, approverRoles, multisigApprovals, multisigRequestState, leaveRequests, type MultisigRole } from '../db/schema'
 import { DomainError } from '../types/errors'
 import { blockchainReader } from './blockchain-reader.service'
 
@@ -198,6 +198,35 @@ export class MultisigApprovalsService {
       throw new DomainError('This approver has already approved this request', 409)
     }
 
+    // Validate approver is not the requester (self-approval prevention)
+    if (input.leaveRequestId) {
+      const [leaveRequest] = await this.db
+        .select({
+          requesterId: leaveRequests.requesterId,
+        })
+        .from(leaveRequests)
+        .where(eq(leaveRequests.id, input.leaveRequestId))
+        .limit(1)
+
+      if (leaveRequest) {
+        // Get requester's wallet address
+        const [requesterWallet] = await this.db
+          .select({
+            address: wallets.address,
+          })
+          .from(wallets)
+          .where(and(
+            eq(wallets.employeeId, leaveRequest.requesterId),
+            eq(wallets.isPrimary, true)
+          ))
+          .limit(1)
+
+        if (requesterWallet && requesterWallet.address.toLowerCase() === normalizedAddress) {
+          throw new DomainError('Self-approval is not allowed', 403)
+        }
+      }
+    }
+
     // Record the approval
     const [approval] = await this.db
       .insert(multisigApprovals)
@@ -260,16 +289,11 @@ export class MultisigApprovalsService {
       throw new DomainError('Rejection reason too long (max 500 chars)', 400)
     }
 
-    // Check if already rejected
+    // Check if already approved
     const existingState = await this.db.query.multisigRequestState.findFirst({
       where: eq(multisigRequestState.requestId, input.requestId),
     })
 
-    if (existingState?.rejected) {
-      throw new DomainError('Request already rejected', 409)
-    }
-
-    // Check if already approved
     if (existingState?.thresholdReached) {
       throw new DomainError('Cannot reject approved request', 409)
     }
@@ -286,7 +310,38 @@ export class MultisigApprovalsService {
       throw new DomainError('This approver has already responded to this request', 409)
     }
 
+    // Validate rejector is not the requester (self-rejection prevention)
+    if (input.leaveRequestId) {
+      const [leaveRequest] = await this.db
+        .select({
+          requesterId: leaveRequests.requesterId,
+        })
+        .from(leaveRequests)
+        .where(eq(leaveRequests.id, input.leaveRequestId))
+        .limit(1)
+
+      if (leaveRequest) {
+        // Get requester's wallet address
+        const [requesterWallet] = await this.db
+          .select({
+            address: wallets.address,
+          })
+          .from(wallets)
+          .where(and(
+            eq(wallets.employeeId, leaveRequest.requesterId),
+            eq(wallets.isPrimary, true)
+          ))
+          .limit(1)
+
+        if (requesterWallet && requesterWallet.address.toLowerCase() === normalizedAddress) {
+          throw new DomainError('Self-rejection is not allowed', 403)
+        }
+      }
+    }
+
     // Record rejection in multisig_approvals table
+    // Note: 'status' and 'rejectionReason' columns don't exist in database
+    // Rejection is tracked via leave_requests.status='REJECTED' by event listener
     const [rejection] = await this.db
       .insert(multisigApprovals)
       .values({
@@ -294,8 +349,6 @@ export class MultisigApprovalsService {
         leaveRequestId: input.leaveRequestId ?? null,
         approverAddress: normalizedAddress,
         approverRole: input.rejectorRole,
-        status: 'REJECTED',
-        rejectionReason: input.reason,
         signature: input.signature ?? null,
         txHash: input.txHash ?? null,
         onChainConfirmed: input.txHash ? true : false,
@@ -303,6 +356,8 @@ export class MultisigApprovalsService {
       .returning()
 
     // Update or create request state
+    // Note: rejected/rejectedBy/rejectionReason/rejectedAt columns don't exist in database
+    // Purpose of this record is to map requestId -> leaveRequestId for event listener
     if (!existingState) {
       await this.db
         .insert(multisigRequestState)
@@ -311,20 +366,13 @@ export class MultisigApprovalsService {
           leaveRequestId: input.leaveRequestId ?? null,
           approvalCount: 0,
           threshold: 3,
-          rejected: true,
-          rejectedBy: normalizedAddress,
-          rejectionReason: input.reason,
-          rejectedAt: new Date(),
           executed: true, // Mark as executed to prevent further approvals
         })
     } else {
+      // Note: rejected/rejectedBy/rejectionReason/rejectedAt columns don't exist in database
       await this.db
         .update(multisigRequestState)
         .set({
-          rejected: true,
-          rejectedBy: normalizedAddress,
-          rejectionReason: input.reason,
-          rejectedAt: new Date(),
           executed: true, // Mark as executed to prevent further approvals
           updatedAt: new Date(),
         })

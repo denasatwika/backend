@@ -3,7 +3,7 @@ import { localhost } from 'viem/chains'
 import { getChainConfig } from '../config/chain'
 import { db } from '../db/db'
 import { leaveRequests, approvals, multisigRequestState } from '../db/schema'
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import { blockchainReader, RequestStatus } from './blockchain-reader.service'
 import { websocketService } from './websocket.service'
 
@@ -307,7 +307,6 @@ export class BlockchainEventListenerService {
           blockchainSynced: true,
           status: 'APPROVED',
           decidedAt: new Date(),
-          updatedAt: new Date(),
         })
         .where(eq(approvals.blockchainTxHash, transactionHash))
 
@@ -366,7 +365,8 @@ export class BlockchainEventListenerService {
 
     const requestId = args.requestId as Hex
     const rejector = args.rejector as Address
-    const role = args.role
+    const roleRaw = args.role
+    const role = typeof roleRaw === 'bigint' ? Number(roleRaw) : roleRaw
     const reason = args.reason as string
 
     console.log(`[BlockchainEventListener] RejectionCollected: ${requestId} by ${rejector} (role ${role}) - Reason: ${reason}`)
@@ -375,7 +375,9 @@ export class BlockchainEventListenerService {
     try {
       // Query multisig_request_state to find leaveRequestId
       const [requestState] = await db
-        .select()
+        .select({
+          leaveRequestId: multisigRequestState.leaveRequestId,
+        })
         .from(multisigRequestState)
         .where(eq(multisigRequestState.requestId, requestId))
         .limit(1)
@@ -403,20 +405,40 @@ export class BlockchainEventListenerService {
         console.log(`[BlockchainEventListener] Updated request ${requestState.leaveRequestId} status to REJECTED`)
       }
 
-      // Update approval record (rejection is stored in same table with status='REJECTED')
-      await db
-        .update(approvals)
-        .set({
-          blockchainTxHash: transactionHash,
-          blockchainConfirmedAt: new Date(),
-          blockchainSynced: true,
-          status: 'REJECTED',
-          decidedAt: new Date(),
-          updatedAt: new Date(),
-        })
-        .where(eq(approvals.blockchainTxHash, transactionHash))
+      // Update approval record (rejection stored in approvals table with status='REJECTED')
+      const roleLabel =
+        role === 1 ? 'SUPERVISOR' : role === 2 ? 'CHIEF' : role === 3 ? 'HR' : undefined
 
-      console.log(`[BlockchainEventListener] Updated rejection for ${rejector}`)
+      if (roleLabel) {
+        const updated = await db
+          .update(approvals)
+          .set({
+            blockchainTxHash: transactionHash,
+            blockchainConfirmedAt: new Date(),
+            blockchainSynced: true,
+            status: 'REJECTED',
+            decidedAt: new Date(),
+          })
+          .where(
+            and(
+              eq(approvals.requestId, requestState.leaveRequestId),
+              eq(approvals.approverLevel, roleLabel),
+            ),
+          )
+          .returning()
+
+        if (updated.length === 0) {
+          console.warn(
+            `[BlockchainEventListener] No approval row updated for rejection ${requestId} (${roleLabel})`,
+          )
+        } else {
+          console.log(
+            `[BlockchainEventListener] Updated rejection for ${rejector} (role ${roleLabel})`,
+          )
+        }
+      } else {
+        console.warn(`[BlockchainEventListener] Unknown role value ${role} for rejection ${requestId}`)
+      }
 
       // Send WebSocket notification
       websocketService.notifyRequestRejected(requestId, reason)

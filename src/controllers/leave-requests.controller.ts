@@ -13,8 +13,9 @@ import {
 import { MetaTransactionService } from '../services/meta-transaction.service'
 import { getEnv } from '../config/env'
 import { keccak256, encodeAbiParameters, getAddress, createPublicClient, http, toHex, type Address, type Hex } from 'viem'
-import { encodeCreateRequest, leaveTypeToNumber } from '../lib/chain/encode'
+import { encodeCreateRequest, leaveTypeToNumber, encodeInitializeRequest } from '../lib/chain/encode'
 import { getChainConfig } from '../config/chain'
+import { planApprovals } from '../lib/approval'
 import { db } from '../db/db'
 import { leaveRequests, wallets, leaveChainRequests } from '../db/schema'
 import { eq, and, isNull, desc, sql } from 'drizzle-orm'
@@ -410,6 +411,41 @@ export class LeaveRequestsController {
                 })
 
                 console.log('[leave-meta:submit] Saved onChainRequestId:', onChainRequestId, 'for leave:', recentLeave.id)
+
+                // Initialize dynamic threshold on CompanyMultisig
+                try {
+                  // Plan approval chain to determine threshold
+                  const approvalChain = await planApprovals(db, { requesterId: recentLeave.requesterId })
+                  const threshold = approvalChain.length
+
+                  console.log('[leave-meta:submit] Initializing threshold:', threshold, 'for requestId:', onChainRequestId)
+
+                  // Encode initializeRequest() call
+                  const initData = encodeInitializeRequest({
+                    requestId: onChainRequestId,
+                    threshold,
+                  })
+
+                  // Submit threshold initialization via meta-transaction
+                  // The relayer will call CompanyMultisig.initializeRequest() as owner
+                  const initResult = await this.metaService.submit({
+                    request: {
+                      from: getAddress(env.RELAYER_ADDRESS as Address),
+                      to: getAddress(env.COMPANY_MULTISIG_ADDRESS as Address),
+                      value: 0n,
+                      gas: 100000n,
+                      nonce: 0n, // Will be set by forwarder
+                      deadline: BigInt(Math.floor(Date.now() / 1000) + 3600),
+                      data: initData as Hex,
+                    },
+                    signature: '0x' as Hex, // Owner can submit without signature verification
+                  })
+
+                  console.log('[leave-meta:submit] Threshold initialized, txHash:', initResult.txHash)
+                } catch (initErr) {
+                  console.error('[leave-meta:submit] Failed to initialize threshold:', initErr)
+                  // Don't throw - threshold can still be set later manually
+                }
               }
             }
           }
