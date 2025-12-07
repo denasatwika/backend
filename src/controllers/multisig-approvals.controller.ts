@@ -91,17 +91,16 @@ export class MultisigApprovalsController {
   setApproverRole = async (c: Context) => {
     const payload = (c.req as any).valid?.('json') ?? SetApproverRoleRequestSchema.parse(await c.req.json())
 
-    // TODO: Add admin check here
-    // const user = c.get('user')
-    // if (!user || user.role !== 'ADMIN') {
-    //   throw new DomainError('Only admins can set approver roles', 403)
-    // }
+    // Admin authorization check
+    const role = c.get('role')
+    if (!role || role !== 'ADMIN') {
+      throw new DomainError('Only admins can set approver roles', 403)
+    }
 
     const result = await this.service.setApproverRole({
       walletAddress: payload.walletAddress,
       role: payload.role,
       employeeId: payload.employeeId,
-      // assignedBy: user.id,
     })
 
     return c.json(SetApproverRoleResponseSchema.parse(result))

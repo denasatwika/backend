@@ -1,4 +1,5 @@
 import { z } from '@hono/zod-openapi'
+import type { Context } from 'hono'
 
 import { getChainConfig } from '../config/chain'
 import { MetaTransactionService } from '../services/meta-transaction.service'
@@ -103,14 +104,14 @@ export class MetaController {
     )
   }
 
-  prepare = async (c: any) => {
+  prepare = async (c: Context) => {
     const payload =
       (c.req as any).valid?.('json') ?? MetaPrepareRequestSchema.parse(await c.req.json())
     const result = await this.service.prepare(payload)
     return c.json(MetaPrepareResponseSchema.parse(result))
   }
 
-  submit = async (c: any) => {
+  submit = async (c: Context) => {
     const payload =
       (c.req as any).valid?.('json') ?? MetaSubmitRequestSchema.parse(await c.req.json())
     const result = await this.service.submit(payload)
