@@ -4,8 +4,9 @@ import { randomUUID } from 'node:crypto'
 import { and, eq, type SQL } from 'drizzle-orm'
 import { OpenAPIHono } from '@hono/zod-openapi'
 import { z } from '@hono/zod-openapi'
+import type { Context } from 'hono'
 
-import { db } from '../db/db'
+import { db, type DB } from '../db/db'
 import { approvals, employeeLevelEnum, overtimeRequests, requestStatusEnum } from '../db/schema'
 import { ApprovalError, planApprovals, materializeOvertimeApprovals, presentApprovalStatus, approveOvertime, rejectOvertime } from '../lib/approval'
 import { approvalKey, collectRequesterMeta, fetchOvertimeRequester, type RequesterMeta } from '../lib/requester'
@@ -177,7 +178,7 @@ const fetchOvertimeRequestById = async (id: string) => {
   return row ?? null
 }
 
-const fetchOvertimeApprovals = async (executor: any, overtimeRequestId: string, meta?: RequesterMeta | null) => {
+const fetchOvertimeApprovals = async (executor: DB, overtimeRequestId: string, meta?: RequesterMeta | null) => {
   const requesterMeta = meta ?? (await fetchOvertimeRequester(executor, overtimeRequestId))
   const rows: OvertimeApprovalRow[] = await executor
     .select()
@@ -187,7 +188,7 @@ const fetchOvertimeApprovals = async (executor: any, overtimeRequestId: string, 
   return rows.map((row: OvertimeApprovalRow) => mapOvertimeApproval(row, requesterMeta))
 }
 
-const handleApprovalError = (c: any, error: unknown) => {
+const handleApprovalError = (c: Context, error: unknown) => {
   if (error instanceof ApprovalError) {
     return c.json({ error: error.message }, error.status)
   }

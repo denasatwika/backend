@@ -282,7 +282,7 @@ export const approveLeave = async (executor: Executor, leaveRequestId: string, a
     .where(eq(leaveRequests.id, leaveRequestId))
 }
 
-export const rejectLeave = async (executor: any, leaveRequestId: string, actorId: string, comments?: string) => {
+export const rejectLeave = async (executor: Executor, leaveRequestId: string, actorId: string, comments?: string) => {
   await ensureActorCanDecide(executor, actorId)
 
   const current = await getCurrentPendingLeaveApproval(executor, leaveRequestId)
@@ -315,7 +315,7 @@ export const rejectLeave = async (executor: any, leaveRequestId: string, actorId
 }
 
 export const approveOvertime = async (
-  executor: any,
+  executor: Executor,
   overtimeRequestId: string,
   actorId: string,
   comments?: string,
@@ -383,7 +383,7 @@ export const approveOvertime = async (
 }
 
 export const rejectOvertime = async (
-  executor: any,
+  executor: Executor,
   overtimeRequestId: string,
   actorId: string,
   comments?: string,

@@ -21,6 +21,7 @@ export const ChainConfigResponseSchema = z.object({
   leaveCoreAddress: z.string().nullable(),
   companyMultisigAddress: z.string().nullable(),
   relayerAddress: z.string().nullable(),
+  cutiTokenAddress: z.string().nullable(),
 })
 
 export const MetaPrepareRequestSchema = z.object({
@@ -90,7 +91,7 @@ export class MetaController {
     this.service = service ?? new MetaTransactionService()
   }
 
-  config = async (c: any) => {
+  config = async (c: Context) => {
     const config = getChainConfig()
     return c.json(
       ChainConfigResponseSchema.parse({
@@ -100,6 +101,7 @@ export class MetaController {
         leaveCoreAddress: config.leaveCoreAddress ?? null,
         companyMultisigAddress: config.companyMultisigAddress ?? null,
         relayerAddress: config.relayerAddress ?? null,
+        cutiTokenAddress: config.cutiTokenAddress ?? null,
       }),
     )
   }

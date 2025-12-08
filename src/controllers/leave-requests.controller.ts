@@ -1,5 +1,5 @@
 import { z } from '@hono/zod-openapi'
-
+import type { Context } from 'hono'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { leaveTypeEnum, requestStatusEnum, employeeLevelEnum, leaveChainRequestStatusEnum } from '../db/schema'
 import { RequestAttachmentResponse } from '../lib/attachment-utils'
@@ -186,7 +186,7 @@ export class LeaveRequestsController {
     this.metaService = metaService ?? new MetaTransactionService()
   }
 
-  list = async (c: any) => {
+  list = async (c: Context) => {
     const filters = (c.req as any).valid('query') as {
       status?: z.infer<typeof RequestStatusSchema>
       leaveType?: z.infer<typeof LeaveTypeSchema>
@@ -196,7 +196,7 @@ export class LeaveRequestsController {
     return c.json(leaves)
   }
 
-  create = async (c: any) => {
+  create = async (c: Context) => {
     const payload = (c.req as any).valid('json') as z.infer<typeof LeaveCreateSchema>
     try {
       const created = await this.service.create(payload)
@@ -206,7 +206,7 @@ export class LeaveRequestsController {
     }
   }
 
-  approve = async (c: any) => {
+  approve = async (c: Context) => {
     const { id } = (c.req as any).valid('param')
     const payload = (c.req as any).valid('json') as z.infer<typeof LeaveDecisionSchema>
     try {
@@ -217,7 +217,7 @@ export class LeaveRequestsController {
     }
   }
 
-  reject = async (c: any) => {
+  reject = async (c: Context) => {
     const { id } = (c.req as any).valid('param')
     const payload = (c.req as any).valid('json') as z.infer<typeof LeaveDecisionSchema>
     try {
@@ -228,7 +228,7 @@ export class LeaveRequestsController {
     }
   }
 
-  getById = async (c: any) => {
+  getById = async (c: Context) => {
     const { id } = (c.req as any).valid('param')
     const leave = await this.service.getById(id)
     if (!leave) {
@@ -237,7 +237,7 @@ export class LeaveRequestsController {
     return c.json(leave)
   }
 
-  getByRequester = async (c: any) => {
+  getByRequester = async (c: Context) => {
     const { userId } = (c.req as any).valid('param')
     const leave = await this.service.getLatestByRequester(userId)
     if (!leave) {
@@ -246,7 +246,7 @@ export class LeaveRequestsController {
     return c.json(leave)
   }
 
-  prepareMeta = async (c: any) => {
+  prepareMeta = async (c: Context) => {
     const payload =
       (c.req as any).valid?.('json') ?? LeaveMetaPrepareSchema.parse(await c.req.json())
 
@@ -315,7 +315,7 @@ export class LeaveRequestsController {
     return c.json(LeaveMetaPrepareResponseSchema.parse(metaData))
   }
 
-  submitMeta = async (c: any) => {
+  submitMeta = async (c: Context) => {
     const payload =
       (c.req as any).valid?.('json') ?? LeaveMetaSubmitRequestSchema.parse(await c.req.json())
 

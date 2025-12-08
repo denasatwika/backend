@@ -7,6 +7,7 @@ export type ChainConfig = {
   forwarderAddress?: Address
   leaveCoreAddress?: Address
   companyMultisigAddress?: Address
+  cutiTokenAddress?: Address
   relayerPrivateKey?: Hex
   relayerAddress?: Address
 }
@@ -30,6 +31,7 @@ export const getChainConfig = (): ChainConfig => {
     forwarderAddress: toAddress(env.FORWARDER_ADDRESS),
     leaveCoreAddress: toAddress(env.LEAVE_CORE_ADDRESS),
     companyMultisigAddress: toAddress(env.COMPANY_MULTISIG_ADDRESS),
+    cutiTokenAddress: toAddress(env.CUTI_TOKEN_ADDRESS),
     relayerPrivateKey: toHex(env.RELAYER_PRIVATE_KEY),
     relayerAddress: toAddress(env.RELAYER_ADDRESS),
   }
