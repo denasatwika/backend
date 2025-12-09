@@ -2,9 +2,12 @@ import type { AuthVariables } from '../types/hono'
 import { OpenAPIHono } from '@hono/zod-openapi'
 import { z } from '@hono/zod-openapi'
 import { count, eq } from 'drizzle-orm'
+import { getAddress } from 'viem'
 
 import { db } from '../db/db'
-import { approvals, leaveRequests, leaveTypeEnum, overtimeRequests, requestStatusEnum } from '../db/schema'
+import { approvals, leaveRequests, leaveTypeEnum, overtimeRequests, requestStatusEnum, employees, wallets } from '../db/schema'
+import { CutiTokenClient } from '../lib/cutitoken-client'
+import { getEnv } from '../config/env'
 
 const RequestStatus = z.enum(requestStatusEnum.enumValues)
 const LeaveType = z.enum(leaveTypeEnum.enumValues)
@@ -154,6 +157,147 @@ export function registerAdminDashboardRoutes(app: OpenAPIHono<{ Variables: AuthV
       })
 
       return c.json(response)
+    },
+  )
+
+  // Allocate CUTI tokens to all employees
+  app.openapi(
+    {
+      method: 'post',
+      path: '/admin/allocate-cuti-tokens',
+      tags: ['Admin'],
+      request: {
+        body: {
+          content: {
+            'application/json': {
+              schema: z.object({
+                tokenAmount: z.number().int().min(1).optional().default(12),
+              }),
+            },
+          },
+        },
+      },
+      responses: {
+        200: {
+          description: 'CUTI tokens allocated successfully',
+          content: {
+            'application/json': {
+              schema: z.object({
+                message: z.string(),
+                txHash: z.string(),
+                allocated: z.number().int(),
+                totalTokens: z.number().int(),
+                employees: z.array(
+                  z.object({
+                    employeeId: z.string().uuid(),
+                    fullName: z.string(),
+                    walletAddress: z.string(),
+                    amount: z.number().int(),
+                  }),
+                ),
+              }),
+            },
+          },
+        },
+        400: {
+          description: 'Bad request',
+          content: {
+            'application/json': {
+              schema: z.object({ error: z.string() }),
+            },
+          },
+        },
+        500: {
+          description: 'Internal server error',
+          content: {
+            'application/json': {
+              schema: z.object({ error: z.string() }),
+            },
+          },
+        },
+      },
+    },
+    async (c) => {
+      try {
+        const { tokenAmount = 12 } = await c.req.json()
+        const env = getEnv()
+        const cutiTokenAddress = env.CUTI_TOKEN_ADDRESS as `0x${string}`
+
+        if (!cutiTokenAddress) {
+          return c.json({ error: 'CUTI token address not configured' }, 500)
+        }
+
+        const cutiClient = new CutiTokenClient(cutiTokenAddress)
+
+        // Get all employees with their primary wallet
+        const allEmployees = await db
+          .select({
+            id: employees.id,
+            fullName: employees.fullName,
+            email: employees.email,
+            level: employees.level,
+          })
+          .from(employees)
+
+        const employeeAddresses: `0x${string}`[] = []
+        const amounts: bigint[] = []
+        const employeeDetails: {
+          employeeId: string
+          fullName: string
+          walletAddress: string
+          amount: number
+        }[] = []
+
+        for (const employee of allEmployees) {
+          // Get primary wallet
+          const [wallet] = await db
+            .select()
+            .from(wallets)
+            .where(eq(wallets.employeeId, employee.id))
+            .limit(1)
+
+          if (!wallet) {
+            console.log(`[allocate-cuti-tokens] ${employee.fullName} has no wallet, skipping...`)
+            continue
+          }
+
+          const amount = BigInt(tokenAmount)
+          employeeAddresses.push(getAddress(wallet.address) as `0x${string}`)
+          amounts.push(amount)
+
+          employeeDetails.push({
+            employeeId: employee.id,
+            fullName: employee.fullName,
+            walletAddress: wallet.address,
+            amount: tokenAmount,
+          })
+        }
+
+        if (employeeAddresses.length === 0) {
+          return c.json({ error: 'No employees with wallets found' }, 400)
+        }
+
+        // Batch allocate
+        console.log(`[allocate-cuti-tokens] Allocating tokens to ${employeeAddresses.length} employees...`)
+        const txHash = await cutiClient.batchAllocateAnnualLeave(employeeAddresses, amounts)
+        console.log(`[allocate-cuti-tokens] Transaction sent: ${txHash}`)
+
+        // Wait for confirmation (optional - can be removed if you want async response)
+        await cutiClient.waitForReceipt(txHash)
+        console.log(`[allocate-cuti-tokens] Transaction confirmed`)
+
+        return c.json({
+          message: 'CUTI tokens allocated successfully',
+          txHash,
+          allocated: employeeAddresses.length,
+          totalTokens: employeeAddresses.length * tokenAmount,
+          employees: employeeDetails,
+        })
+      } catch (error) {
+        console.error('[allocate-cuti-tokens] Error:', error)
+        const message = error instanceof Error ? error.message : 'Failed to allocate CUTI tokens'
+        return c.json({ error: message }, 500)
+      }
     },
   )
 }

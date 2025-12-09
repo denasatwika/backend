@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import type { InferSelectModel } from "drizzle-orm";
 import { and, eq } from "drizzle-orm";
+import { createPublicClient, http, getAddress, type Address } from "viem";
 
 import { db, type DB } from "../db/db";
 import {
@@ -10,7 +11,9 @@ import {
   leaveRequests,
   leaveTypeEnum,
   requestStatusEnum,
+  wallets,
 } from "../db/schema";
+import { getChainConfig } from "../config/chain";
 import {
   ApprovalError,
   planApprovals,
@@ -145,6 +148,56 @@ export class LeaveRequestService {
 
   async create(payload: LeaveRequestCreatePayload): Promise<LeaveRequestView> {
     try {
+      // Validate CutiToken balance before creating request
+      const wallet = await this.db.query.wallets.findFirst({
+        where: eq(wallets.employeeId, payload.requesterId),
+      });
+
+      if (!wallet || !wallet.address) {
+        throw new ApprovalError(400, "Requester wallet not found");
+      }
+
+      const requesterAddress = getAddress(wallet.address as Address);
+      const chainConfig = getChainConfig();
+
+      if (chainConfig.cutiTokenAddress && chainConfig.rpcUrl) {
+        const publicClient = createPublicClient({
+          transport: http(chainConfig.rpcUrl),
+        });
+
+        try {
+          const balance = (await publicClient.readContract({
+            address: chainConfig.cutiTokenAddress,
+            abi: [
+              {
+                name: "balanceOf",
+                type: "function",
+                stateMutability: "view",
+                inputs: [{ name: "account", type: "address" }],
+                outputs: [{ name: "", type: "uint256" }],
+              },
+            ],
+            functionName: "balanceOf",
+            args: [requesterAddress],
+          })) as bigint;
+
+          const balanceNumber = Number(balance);
+          if (balanceNumber < payload.leaveDays) {
+            throw new ApprovalError(
+              400,
+              `Saldo CUTI tidak mencukupi. Anda memiliki ${balanceNumber} hari, tetapi meminta ${payload.leaveDays} hari`
+            );
+          }
+        } catch (error) {
+          // If it's already an ApprovalError, rethrow it
+          if (error instanceof ApprovalError) {
+            throw error;
+          }
+          // Log other errors but don't block (blockchain will validate anyway)
+          console.error("[LeaveRequestService] Failed to check balance:", error);
+        }
+      }
+
       const result = await this.db.transaction(async (tx) => {
         const chain = await planApprovals(tx, {
           requesterId: payload.requesterId,
