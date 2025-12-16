@@ -1,161 +1,185 @@
 // src/index.ts
-import { OpenAPIHono } from '@hono/zod-openapi'
-import { Scalar } from '@scalar/hono-api-reference'
-import { cors } from 'hono/cors'
+import { OpenAPIHono } from "@hono/zod-openapi";
+import { Scalar } from "@scalar/hono-api-reference";
+import { cors } from "hono/cors";
 
-import { getEnv } from './config/env'
-import { registerErrorHandler } from './middleware/error-handler'
-import { registerDepartmentRoutes } from './routes/department'
-import type { AuthVariables } from './types/hono'
-import { registerEmployeeRoutes } from './routes/employee'
-import { registerWalletRoutes } from './routes/wallet'
-import { registerRequestRoutes } from './routes/requests'
-import { registerAuthRoutes } from './routes/auth'
-import { registerOvertimeRequestRoutes } from './routes/overtime-requests'
-import { registerLeaveRequestRoutes } from './routes/leave-requests'
-import { registerApprovalRoutes } from './routes/approvals'
-import { registerUploadRoutes } from './routes/uploads'
-import { registerAdminDashboardRoutes } from './routes/admin-dashboard'
-import { registerMetaRoutes } from './routes/meta'
-import { registerAttendanceRoutes } from './routes/attendance'
-import { registerMultisigApprovalsRoutes } from './routes/multisig-approvals'
-import { registerBlockchainSyncRoutes } from './routes/blockchain-sync'
-import { registerWebSocketRoutes } from './routes/websocket'
-import { BlockchainEventListenerService } from './services/blockchain-event-listener.service'
-import { websocketService } from './services/websocket.service'
-import { createServer } from 'http'
+import { getEnv } from "./config/env";
+import { registerErrorHandler } from "./middleware/error-handler";
+import { registerDepartmentRoutes } from "./routes/department";
+import type { AuthVariables } from "./types/hono";
+import { registerEmployeeRoutes } from "./routes/employee";
+import { registerWalletRoutes } from "./routes/wallet";
+import { registerRequestRoutes } from "./routes/requests";
+import { registerAuthRoutes } from "./routes/auth";
+import { registerOvertimeRequestRoutes } from "./routes/overtime-requests";
+import { registerLeaveRequestRoutes } from "./routes/leave-requests";
+import { registerApprovalRoutes } from "./routes/approvals";
+import { registerUploadRoutes } from "./routes/uploads";
+import { registerAdminDashboardRoutes } from "./routes/admin-dashboard";
+import { registerMetaRoutes } from "./routes/meta";
+import { registerAttendanceRoutes } from "./routes/attendance";
+import { registerMultisigApprovalsRoutes } from "./routes/multisig-approvals";
+import { registerBlockchainSyncRoutes } from "./routes/blockchain-sync";
+import { registerWebSocketRoutes } from "./routes/websocket";
+import { BlockchainEventListenerService } from "./services/blockchain-event-listener.service";
+import { websocketService } from "./services/websocket.service";
+import { createServer } from "http";
 
-const env = getEnv()
+const env = getEnv();
 
 // Start blockchain event listener for automatic sync
-const eventListener = new BlockchainEventListenerService()
+const eventListener = new BlockchainEventListenerService();
 eventListener.start().catch((error) => {
-  console.error('[Startup] Failed to start blockchain event listener:', error)
-})
+  console.error("[Startup] Failed to start blockchain event listener:", error);
+});
 
 // Graceful shutdown
-if (typeof process !== 'undefined' && typeof process.on === 'function') {
-  let stopped = false
+if (typeof process !== "undefined" && typeof process.on === "function") {
+  let stopped = false;
   const shutdown = () => {
-    if (stopped) return
-    stopped = true
-    console.log('[Shutdown] Stopping services...')
-    eventListener.stop()
-    websocketService.shutdown()
-  }
-  process.on('SIGINT', shutdown)
-  process.on('SIGTERM', shutdown)
+    if (stopped) return;
+    stopped = true;
+    console.log("[Shutdown] Stopping services...");
+    eventListener.stop();
+    websocketService.shutdown();
+  };
+  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", shutdown);
 }
 
-const app = new OpenAPIHono<{ Variables: AuthVariables }>()
+const app = new OpenAPIHono<{ Variables: AuthVariables }>();
 
 app.use(
-  '*',
+  "*",
   cors({
     origin: (origin) => {
-      const allowed = new Set([env.APP_ORIGIN ?? 'http://localhost:3000'])
-      return origin && allowed.has(origin) ? origin : ''
+      // In development, allow all tunnel URLs and localhost
+      if (
+        origin &&
+        (origin.includes("localhost") || origin.includes("192.168.") ||
+          origin.includes("ngrok") ||
+          origin.includes("cloudflare") ||
+          origin.includes("trycloudflare.com") ||
+          origin.includes("loca.lt"))
+      ) {
+        return origin;
+      }
+
+      // Fallback to localhost for direct access
+      return "http://localhost:3000";
     },
     credentials: true,
-    allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowHeaders: ['Content-Type', 'Authorization'],
+    allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allowHeaders: ["Content-Type", "Authorization"],
   }),
-)
+);
 
-registerErrorHandler(app)
+registerErrorHandler(app);
 
-app.openAPIRegistry.registerComponent('securitySchemes', 'bearerAuth', {
-  type: 'http',
-  scheme: 'bearer',
-  bearerFormat: 'JWT',
-})
+app.openAPIRegistry.registerComponent("securitySchemes", "bearerAuth", {
+  type: "http",
+  scheme: "bearer",
+  bearerFormat: "JWT",
+});
 
-app.doc('/openapi.json', {
-  openapi: '3.1.0',
-  info: { title: 'MyBaliola', version: '1.0.0' },
+app.doc("/openapi.json", {
+  openapi: "3.1.0",
+  info: { title: "MyBaliola", version: "1.0.0" },
   servers: [
     {
       url: env.API_BASE_URL ?? `http://localhost:${env.PORT ?? 8787}`,
     },
   ],
   tags: [
-    { name: 'Chain' },
-    { name: 'Multisig' },
-    { name: 'Blockchain Sync' },
-    { name: 'WebSocket' },
-    { name: 'Auth' },
-    { name: 'Employees' },
-    { name: 'Departments' },
-    { name: 'Wallets' },
-    { name: 'Attendance' },
-    { name: 'Requests' },
-    { name: 'Overtime Requests' },
-    { name: 'Leave Requests' },
-    { name: 'Approvals' },
-    { name: 'Admin' },
-    { name: 'Uploads' },
+    { name: "Chain" },
+    { name: "Multisig" },
+    { name: "Blockchain Sync" },
+    { name: "WebSocket" },
+    { name: "Auth" },
+    { name: "Employees" },
+    { name: "Departments" },
+    { name: "Wallets" },
+    { name: "Attendance" },
+    { name: "Requests" },
+    { name: "Overtime Requests" },
+    { name: "Leave Requests" },
+    { name: "Approvals" },
+    { name: "Admin" },
+    { name: "Uploads" },
   ],
-  'x-tagGroups': [
-    { name: 'Chain', tags: ['Chain', 'Multisig', 'Blockchain Sync'] },
-    { name: 'Real-Time', tags: ['WebSocket'] },
-    { name: 'Auth', tags: ['Auth'] },
-    { name: 'Core', tags: ['Employees', 'Departments', 'Wallets', 'Attendance'] },
-    { name: 'Processes', tags: ['Requests', 'Overtime Requests', 'Leave Requests', 'Approvals', 'Uploads'] },
-    { name: 'Operations', tags: ['Admin'] },
+  "x-tagGroups": [
+    { name: "Chain", tags: ["Chain", "Multisig", "Blockchain Sync"] },
+    { name: "Real-Time", tags: ["WebSocket"] },
+    { name: "Auth", tags: ["Auth"] },
+    {
+      name: "Core",
+      tags: ["Employees", "Departments", "Wallets", "Attendance"],
+    },
+    {
+      name: "Processes",
+      tags: [
+        "Requests",
+        "Overtime Requests",
+        "Leave Requests",
+        "Approvals",
+        "Uploads",
+      ],
+    },
+    { name: "Operations", tags: ["Admin"] },
   ],
-})
+});
 
 app.get(
-  '/docs',
+  "/docs",
   Scalar({
-    url: '/openapi.json',
-    theme: 'deepSpace',
-  })
-)
+    url: "/openapi.json",
+    theme: "deepSpace",
+  }),
+);
 
-app.get('/', (c) => c.text('Login Wallet API is up'))
+app.get("/", (c) => c.text("Login Wallet API is up"));
 
-registerAuthRoutes(app)
-registerMetaRoutes(app)
-registerMultisigApprovalsRoutes(app)
-registerBlockchainSyncRoutes(app)
-registerWebSocketRoutes(app)
-registerEmployeeRoutes(app)
-registerDepartmentRoutes(app)
-registerWalletRoutes(app)
-registerAttendanceRoutes(app)
-registerRequestRoutes(app)
-registerOvertimeRequestRoutes(app)
-registerLeaveRequestRoutes(app)
-registerApprovalRoutes(app)
-registerAdminDashboardRoutes(app)
-registerUploadRoutes(app)
+registerAuthRoutes(app);
+registerMetaRoutes(app);
+registerMultisigApprovalsRoutes(app);
+registerBlockchainSyncRoutes(app);
+registerWebSocketRoutes(app);
+registerEmployeeRoutes(app);
+registerDepartmentRoutes(app);
+registerWalletRoutes(app);
+registerAttendanceRoutes(app);
+registerRequestRoutes(app);
+registerOvertimeRequestRoutes(app);
+registerLeaveRequestRoutes(app);
+registerApprovalRoutes(app);
+registerAdminDashboardRoutes(app);
+registerUploadRoutes(app);
 
 // Create HTTP server for WebSocket integration
 const server = createServer((req, res) => {
   // Handle regular HTTP requests through Hono
-  app.fetch(req as any).then((response) => {
-    res.statusCode = response.status
-    response.headers.forEach((value, key) => {
-      res.setHeader(key, value)
-    })
-    response.arrayBuffer().then((buffer) => {
-      res.end(Buffer.from(buffer))
-    })
-  })
-})
+  Promise.resolve(app.fetch(req as any)).then((response: Response) => {
+    res.statusCode = response.status;
+    response.headers.forEach((value: string, key: string) => {
+      res.setHeader(key, value);
+    });
+    response.arrayBuffer().then((buffer: ArrayBuffer) => {
+      res.end(Buffer.from(buffer));
+    });
+  });
+});
 
 // Initialize WebSocket server
-websocketService.initialize(server)
+websocketService.initialize(server);
 
 // Start server
 server.listen(env.PORT, () => {
-  console.log(`[Server] HTTP + WebSocket server running on port ${env.PORT}`)
-  console.log(`[Server] API docs: http://localhost:${env.PORT}/docs`)
-  console.log(`[Server] WebSocket: ws://localhost:${env.PORT}`)
-})
+  console.log(`[Server] HTTP + WebSocket server running on port ${env.PORT}`);
+  console.log(`[Server] API docs: http://localhost:${env.PORT}/docs`);
+  console.log(`[Server] WebSocket: ws://localhost:${env.PORT}`);
+});
 
 export default {
   port: env.PORT,
   fetch: app.fetch,
-}
+};
