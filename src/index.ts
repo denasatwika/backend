@@ -25,6 +25,10 @@ import { BlockchainEventListenerService } from "./services/blockchain-event-list
 import { websocketService } from "./services/websocket.service";
 import { createServer } from "http";
 
+//Documents Feature
+import { pinoLogger } from "./middleware/logger-handler";
+import { registerDocumentsUploadRoutes } from "./routes/documents-upload";
+
 const env = getEnv();
 
 // Start blockchain event listener for automatic sync
@@ -50,7 +54,7 @@ const app = new OpenAPIHono<{ Variables: AuthVariables }>();
 
 // CORS configuration
 app.use(
-  "*",
+  "*", pinoLogger,
   cors({
     origin: (origin) => {
       // Production: Only allow configured APP_ORIGIN
@@ -172,6 +176,7 @@ registerLeaveRequestRoutes(app);
 registerApprovalRoutes(app);
 registerAdminDashboardRoutes(app);
 registerUploadRoutes(app);
+registerDocumentsUploadRoutes(app);
 
 // Create HTTP server for WebSocket integration
 const server = createServer((req, res) => {

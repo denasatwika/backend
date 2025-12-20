@@ -1,7 +1,7 @@
 // lib/db/schema.ts
 import {
     pgTable, uuid, varchar, boolean, timestamp, text, integer, date, time, bigint,
-    index, uniqueIndex, unique, check, pgEnum
+    index, uniqueIndex, unique, check, pgEnum, jsonb
 } from 'drizzle-orm/pg-core'
 import { sql } from 'drizzle-orm'
 import { id } from 'zod/v4/locales'
@@ -51,6 +51,10 @@ export const attendanceEventTypeEnum = pgEnum('attendance_event_type', [
 export const attendanceStatusEnum = pgEnum('attendance_status', [
     'PRESENT', 'ABSENT', 'LATE', 'ON_LEAVE'
 ])
+
+export const signatureStatusEnum = pgEnum('signature_status', [
+    'pending', 'signed', 'rejected'
+]);
 
 /* ================================
    🏢 MASTER DATA
@@ -396,3 +400,38 @@ export const multisigRequestState = pgTable('multisig_request_state', {
     uniqueIndex('ux_multisig_request_state_request_id').on(t.requestId),
     index('ix_multisig_request_state_leave_request').on(t.leaveRequestId),
 ])
+
+export const documents = pgTable('documents', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  batchId: varchar('batch_id', { length: 256 }).notNull(),
+  title: varchar('title', { length: 256 }).notNull(),
+  filename: varchar('filename', { length: 256 }).notNull(),
+  filePath: varchar('file_path', { length: 256 }).notNull(),
+  mimeType: varchar('mime_type', { length: 100 }),
+  sizeBytes: integer('size_bytes'),
+  status: varchar('status', { length: 50 }).default('draft').notNull(),
+  uploadedByUserId: uuid('uploaded_by_user_id').references(() => employees.id), 
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow(),
+});
+
+export const userSignatures = pgTable('user_signatures', {
+    id: uuid('id').primaryKey(),
+    documentId: uuid('document_id').references(() => documents.id).notNull(),
+    userId: uuid('user_id').references(() => employees.id).notNull(),
+    signatureId: uuid('signature_id').references(() => signatures.id),
+    status: signatureStatusEnum('status').default('pending').notNull(),
+    position: jsonb('position').notNull(), 
+    signedAt: timestamp('signed_at'),
+    rejectedReason: text('rejected_reason'), 
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+}, (t) => [
+    uniqueIndex('ux_user_signatures_document_user').on(t.documentId, t.userId),
+]);
+
+export const signatures = pgTable('signatures', {
+    id: uuid('id').primaryKey(),
+    userId: uuid('user_id').references(() => employees.id).notNull(),
+    signatureImagePath: varchar('signature_image_path', { length: 256 }).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+});
