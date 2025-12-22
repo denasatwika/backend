@@ -5,6 +5,6 @@ services:
     ports:
       - "5432:5432"
     environment:
-      POSTGRES_USER: gonslali
-      POSTGRES_PASSWORD: alexmabar
-      POSTGRES_DB: mybaliola-be
+      POSTGRES_USER: myusername
+      POSTGRES_PASSWORD: mypassword
+      POSTGRES_DB: mybaliola-db

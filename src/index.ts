@@ -39,7 +39,6 @@ if (typeof process !== "undefined" && typeof process.on === "function") {
   const shutdown = () => {
     if (stopped) return;
     stopped = true;
-    console.log("[Shutdown] Stopping services...");
     eventListener.stop();
     websocketService.shutdown();
   };
@@ -49,14 +48,22 @@ if (typeof process !== "undefined" && typeof process.on === "function") {
 
 const app = new OpenAPIHono<{ Variables: AuthVariables }>();
 
+// CORS configuration
 app.use(
   "*",
   cors({
     origin: (origin) => {
-      // In development, allow all tunnel URLs and localhost
+      // Production: Only allow configured APP_ORIGIN
+      if (env.NODE_ENV === "production") {
+        return env.APP_ORIGIN;
+      }
+
+      // Development: Allow localhost, tunnels, and local IPs
       if (
         origin &&
-        (origin.includes("localhost") || origin.includes("192.168.") ||
+        (origin.includes("localhost") ||
+          origin.includes("127.0.0.1") ||
+          origin.includes("192.168.") ||
           origin.includes("ngrok") ||
           origin.includes("cloudflare") ||
           origin.includes("trycloudflare.com") ||
@@ -65,14 +72,24 @@ app.use(
         return origin;
       }
 
-      // Fallback to localhost for direct access
-      return "http://localhost:3000";
+      // Fallback to configured origin
+      return env.APP_ORIGIN || "http://localhost:3000";
     },
     credentials: true,
     allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allowHeaders: ["Content-Type", "Authorization"],
   }),
 );
+
+// Security headers
+app.use("*", async (c, next) => {
+  await next();
+  c.header("X-Content-Type-Options", "nosniff");
+  c.header("X-Frame-Options", "DENY");
+  c.header("X-XSS-Protection", "1; mode=block");
+  c.header("Referrer-Policy", "strict-origin-when-cross-origin");
+  c.header("X-Powered-By", "");
+});
 
 registerErrorHandler(app);
 
@@ -84,7 +101,7 @@ app.openAPIRegistry.registerComponent("securitySchemes", "bearerAuth", {
 
 app.doc("/openapi.json", {
   openapi: "3.1.0",
-  info: { title: "MyBaliola", version: "1.0.0" },
+  info: { title: "MyBaliola API", version: "1.0.0", description: "Blockchain-based leave management system" },
   servers: [
     {
       url: env.API_BASE_URL ?? `http://localhost:${env.PORT ?? 8787}`,
@@ -137,7 +154,8 @@ app.get(
   }),
 );
 
-app.get("/", (c) => c.text("Login Wallet API is up"));
+app.get("/", (c) => c.text("MyBaliola API v1.0.0"));
+app.get("/health", (c) => c.json({ status: "healthy", timestamp: new Date().toISOString() }));
 
 registerAuthRoutes(app);
 registerMetaRoutes(app);
@@ -174,9 +192,7 @@ websocketService.initialize(server);
 
 // Start server
 server.listen(env.PORT, () => {
-  console.log(`[Server] HTTP + WebSocket server running on port ${env.PORT}`);
-  console.log(`[Server] API docs: http://localhost:${env.PORT}/docs`);
-  console.log(`[Server] WebSocket: ws://localhost:${env.PORT}`);
+  console.error(`[Server] MyBaliola API started on port ${env.PORT}`);
 });
 
 export default {
