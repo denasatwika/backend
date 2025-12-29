@@ -3,7 +3,7 @@ import { UploadResponseSchema, BatchResponseSchema } from '../utils/documents-va
 import { DocumentController } from '../controllers/documents-upload.controller';
 import type { AuthVariables } from '../types/hono';
 
-export const registerDocumentsUploadRoutes = (app: OpenAPIHono<{ Variables: AuthVariables }>) => {
+export const documentsUploadRoutes = (app: OpenAPIHono<{ Variables: AuthVariables }>) => {
   const controller = new DocumentController();
 
   app.openapi(

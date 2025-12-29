@@ -6,6 +6,7 @@ export const DocumentSchema = z.object({
   title: z.string(),
   filename: z.string(),
   status: z.enum(['draft', 'pending', 'approved', 'rejected']),
+  uploaderName: z.string().nullable().optional(),
   createdAt: z.union([z.string(), z.date()]).transform((val) => 
   val instanceof Date ? val.toISOString() : val
 ).openapi({
@@ -36,3 +37,24 @@ export const BatchResponseSchema = z.object({
   documents: z.array(DocumentSchema),
   totalCount: z.number()
 }).openapi('DocumentBatchResponse');
+
+const SignerItemSchema = z.object({
+  userId: z.string().uuid(),
+  position: z.object({
+    page: z.number(),
+    x: z.number(),
+    y: z.number(),
+  }).loose()
+});
+
+export const UpdateDocumentRequestSchema = z.object({
+  title: z.string().optional(),
+  signers: z.array(SignerItemSchema).optional(),
+}).openapi('UpdateDocumentRequest');
+
+export const DocumentListResponseSchema = z.array(DocumentSchema)
+  .openapi('DocumentListResponse');
+
+export const DeleteResponseSchema = z.object({
+  message: z.string()
+}).openapi('DeleteResponse');

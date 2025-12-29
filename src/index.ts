@@ -27,7 +27,9 @@ import { createServer } from "http";
 
 //Documents Feature
 import { pinoLogger } from "./middleware/logger-handler";
-import { registerDocumentsUploadRoutes } from "./routes/documents-upload";
+import { documentsUploadRoutes } from "./routes/documents-upload";
+import { documentsUpdateRoutes } from "./routes/documents-update";
+import { documentsGetDeleteRoutes } from "./routes/documents-get-delete";
 
 const env = getEnv();
 
@@ -176,7 +178,9 @@ registerLeaveRequestRoutes(app);
 registerApprovalRoutes(app);
 registerAdminDashboardRoutes(app);
 registerUploadRoutes(app);
-registerDocumentsUploadRoutes(app);
+documentsUploadRoutes(app);
+documentsUpdateRoutes(app);
+documentsGetDeleteRoutes(app);
 
 // Create HTTP server for WebSocket integration
 const server = createServer((req, res) => {

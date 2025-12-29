@@ -416,7 +416,7 @@ export const documents = pgTable('documents', {
 });
 
 export const userSignatures = pgTable('user_signatures', {
-    id: uuid('id').primaryKey(),
+    id: uuid('id').defaultRandom().primaryKey(),
     documentId: uuid('document_id').references(() => documents.id).notNull(),
     userId: uuid('user_id').references(() => employees.id).notNull(),
     signatureId: uuid('signature_id').references(() => signatures.id),
