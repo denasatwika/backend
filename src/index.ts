@@ -31,6 +31,9 @@ import { documentsUploadRoutes } from "./routes/documents-upload";
 import { documentsUpdateRoutes } from "./routes/documents-update";
 import { documentsGetDeleteRoutes } from "./routes/documents-get-delete";
 
+import { registerSignerSessionRoutes } from "./routes/signer-session";
+import { uploadSignatureRoutes } from "./routes/upload-image-signature";
+
 const env = getEnv();
 
 // Start blockchain event listener for automatic sync
@@ -181,6 +184,8 @@ registerUploadRoutes(app);
 documentsUploadRoutes(app);
 documentsUpdateRoutes(app);
 documentsGetDeleteRoutes(app);
+registerSignerSessionRoutes(app);
+uploadSignatureRoutes(app);
 
 // Create HTTP server for WebSocket integration
 const server = createServer((req, res) => {

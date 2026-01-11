@@ -1,5 +1,5 @@
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
-import { DocumentListResponseSchema, DeleteResponseSchema } from '../utils/documents-validation';
+import { DocumentListResponseSchema, DeleteResponseSchema, DocumentDetailResponseSchema } from '../utils/documents-validation';
 import { AuthVariables } from '../types/hono';
 import { DocumentGetDeleteController } from '../controllers/documents-get-delete.controller';
 
@@ -25,6 +25,64 @@ export const documentsGetDeleteRoutes = (app: OpenAPIHono<{ Variables: AuthVaria
         },
         }),
         controller.getAll
+    );
+
+    app.openapi(
+        createRoute({
+        method: 'get',
+        path: '/documents/{id}',
+        tags: ['Documents'],
+        summary: 'Get document detail with signatories',
+        request: {
+            params: z.object({
+            id: z.string().uuid().openapi({ param: { name: 'id', in: 'path' }, example: '550e8400-e29b-...' }),
+            }),
+        },
+        responses: {
+            200: {
+            content: {
+                'application/json': {
+                schema: DocumentDetailResponseSchema, 
+                },
+            },
+            description: 'Document details retrieved',
+            },
+            404: { description: 'Document not found' },
+            500: { description: 'Server Error' },
+        },
+        }),
+        controller.getById
+    );
+
+    app.openapi(
+        createRoute({
+        method: 'get',
+        path: '/documents/view/{filename}',
+        tags: ['Documents'],
+        summary: 'View or Download physical document file',
+        request: {
+            params: z.object({
+            filename: z.string().openapi({ param: { name: 'filename', in: 'path' }, example: '170000-uuid.pdf' }),
+            }),
+        },
+        responses: {
+            200: {
+            description: 'File stream (PDF/Image)',
+            content: {
+                'application/pdf': { 
+                    schema: z.string().openapi({ format: 'binary' }) 
+                },
+                'image/png': { 
+                    schema: z.string().openapi({ format: 'binary' }) 
+                }
+            },
+            },
+            400: { description: 'Invalid filename' },
+            404: { description: 'File not found on storage' },
+            500: { description: 'Server Error' },
+        },
+        }),
+        controller.viewFile
     );
 
     app.openapi(

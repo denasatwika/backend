@@ -430,7 +430,7 @@ export const userSignatures = pgTable('user_signatures', {
 ]);
 
 export const signatures = pgTable('signatures', {
-    id: uuid('id').primaryKey(),
+    id: uuid('id').defaultRandom().primaryKey(),
     userId: uuid('user_id').references(() => employees.id).notNull(),
     signatureImagePath: varchar('signature_image_path', { length: 256 }).notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),

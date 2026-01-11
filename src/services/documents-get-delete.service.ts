@@ -36,6 +36,29 @@ export class DocumentGetDeleteService {
     return result;
   }
 
+  async getDocumentById(docId: string) {
+    const [document] = await db.select()
+        .from(documents)
+        .where(eq(documents.id, docId));
+    if (!document) return null;
+
+    const signatories = await db.select({
+        id: userSignatures.id,
+        status: userSignatures.status,
+        position: userSignatures.position, 
+        signedAt: userSignatures.signedAt, 
+        rejectedReason: userSignatures.rejectedReason,
+        signerName: employees.fullName,
+        signerRole: employees.role,
+        userId: userSignatures.userId
+    })
+    .from(userSignatures)
+    .leftJoin(employees, eq(userSignatures.userId, employees.id))
+    .where(eq(userSignatures.documentId, docId));
+
+    return { ...document, signatories };
+  }
+
   async deleteDocument(docId: string) {
     logger.info({ docId }, 'Attempting to delete document');
 

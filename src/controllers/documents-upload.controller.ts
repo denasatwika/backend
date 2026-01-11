@@ -10,14 +10,22 @@ export class DocumentController {
 
   upload = async (c: Context<{ Variables: AuthVariables }>) => {
     try {
+
+      const role = c.get('role');
+      const employeeId = c.get('employeeId');
+
+      if (role !== 'ADMIN') {
+          return c.json({ error: 'Forbidden: Only admins can upload documents' }, 403);
+      }
+
       const formData = await c.req.parseBody({ all: true })
 
-      const uploadedByUserId = formData['uploadedByUserId']
+      // const uploadedByUserId = formData['uploadedByUserId']
       const rawFiles = formData['documentFiles']
 
-    if (typeof uploadedByUserId !== 'string') {
-        return c.json({ error: 'uploadedByUserId (UUID) is required' }, 400)
-      }
+    // if (typeof uploadedByUserId !== 'string') {
+    //     return c.json({ error: 'uploadedByUserId (UUID) is required' }, 400)
+    //   }
 
       let files: File[] = []
       if (Array.isArray(rawFiles)) {
@@ -30,7 +38,7 @@ export class DocumentController {
         return c.json({ error: 'No files uploaded (documentFiles required)' }, 400)
       }
 
-      const result = await this.service.uploadFiles(files, uploadedByUserId);
+      const result = await this.service.uploadFiles(files, employeeId);
 
       const validatedResponse = UploadResponseSchema.parse(result);
       return c.json(validatedResponse, 201);

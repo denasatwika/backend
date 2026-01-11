@@ -58,3 +58,38 @@ export const DocumentListResponseSchema = z.array(DocumentSchema)
 export const DeleteResponseSchema = z.object({
   message: z.string()
 }).openapi('DeleteResponse');
+
+export const SignerSessionResponseSchema = z.object({
+  documentId: z.string().uuid(),
+  documentTitle: z.string(),
+  pdfUrl: z.string(),
+  fields: z.array(z.object({
+    id: z.number(), 
+    signed: z.boolean(),
+    signatureImageUrl: z.string().nullable(),
+    page: z.number().optional(),
+    x: z.number().optional(),
+    y: z.number().optional(),
+    width: z.number().optional(),
+    height: z.number().optional(),
+  }))
+});
+
+export const SignatorySchema = z.object({
+  id: z.string().uuid(),
+  status: z.string(),
+  position: z.string().nullable().optional(),
+  signedAt: z.string().nullable().optional(),
+  rejectedReason: z.string().nullable().optional(),
+  signerName: z.string().nullable().optional(),
+  signerRole: z.string().nullable().optional(),
+  userId: z.string().uuid()
+});
+
+export const DocumentDetailResponseSchema = z.object({
+  id: z.string().uuid(),
+  title: z.string(),
+  filename: z.string(),
+  status: z.string(),
+  signatories: z.array(SignatorySchema)
+});
