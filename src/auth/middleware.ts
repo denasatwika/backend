@@ -12,6 +12,8 @@ const authErrors = {
   secretMissing: { error: 'Authentication failed' } as const,
 }
 
+const IDLE_TIMEOUT_MS = 30 * 60 * 1000;
+
 export async function authMiddleware(c: Context, next: Next) {
   try {
     // Try to get token from Authorization header first
@@ -35,6 +37,9 @@ export async function authMiddleware(c: Context, next: Next) {
     let payload: Record<string, unknown>
     try {
       payload = await verify(token, secret)
+
+      console.log("[DEBUG MIDDLEWARE] Decoded Token Payload:", JSON.stringify(payload, null, 2));
+
     } catch (error) {
       console.error('JWT verification failed:', error)
       return c.json(authErrors.invalidToken, 401)
@@ -46,6 +51,8 @@ export async function authMiddleware(c: Context, next: Next) {
       role?: string
       level?: string
     }
+
+    console.log("[DEBUG MIDDLEWARE] Extracted Role:", typedPayload.role);
 
     if (!typedPayload.employeeId || !typedPayload.walletAddress) {
       return c.json(authErrors.invalidToken, 401)
@@ -61,6 +68,17 @@ export async function authMiddleware(c: Context, next: Next) {
 
     if (!session) {
       return c.json(authErrors.sessionMissing, 401)
+    }
+
+    const now = new Date().getTime();
+    const lastActivity = session.lastActivity ? new Date(session.lastActivity).getTime() : 0;
+
+    if (now - lastActivity > IDLE_TIMEOUT_MS) {
+      await db.update(userSessions)
+        .set({ isActive: false })
+        .where(eq(userSessions.id, session.id));
+        
+      return c.json({ error: 'Session timed out due to inactivity' }, 401);
     }
 
     await db

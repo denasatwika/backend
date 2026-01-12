@@ -2,10 +2,12 @@ import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import { UpdateDocumentRequestSchema } from '../utils/documents-validation';
 import { DocumentUpdateController } from '../controllers/documents-update.service';
 import { AuthVariables } from '../types/hono';
+import { authMiddleware } from '../auth/middleware';
 
 export const documentsUpdateRoutes = (app: OpenAPIHono<{ Variables: AuthVariables }>) => {
   const controller = new DocumentUpdateController();
 
+  app.use('/documents/*', authMiddleware as any);
   app.openapi(
     createRoute({
       method: 'patch',

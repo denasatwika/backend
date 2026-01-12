@@ -2,10 +2,12 @@ import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import { DocumentListResponseSchema, DeleteResponseSchema, DocumentDetailResponseSchema } from '../utils/documents-validation';
 import { AuthVariables } from '../types/hono';
 import { DocumentGetDeleteController } from '../controllers/documents-get-delete.controller';
+import { authMiddleware } from '../auth/middleware';
 
 export const documentsGetDeleteRoutes = (app: OpenAPIHono<{ Variables: AuthVariables }>) => {
   const controller = new DocumentGetDeleteController();
 
+    app.use('/documents/*', authMiddleware as any);
     app.openapi(
         createRoute({
         method: 'get',

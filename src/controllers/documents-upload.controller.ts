@@ -14,7 +14,17 @@ export class DocumentController {
       const role = c.get('role');
       const employeeId = c.get('employeeId');
 
-      if (role !== 'ADMIN') {
+      console.log("========================================");
+      console.log("[DEBUG CONTROLLER] Start Upload Request");
+      console.log("Value 'role' dari Context:", role);
+      console.log("Tipe data 'role':", typeof role);
+      console.log("Perbandingan 'role' === 'ADMIN':", role === 'ADMIN');
+      console.log("Perbandingan 'role' === 'admin':", role === 'admin');
+      console.log("Value 'employeeId':", employeeId);
+      console.log("========================================");
+
+      if (role !== 'admin') {
+        console.log("[DEBUG CONTROLLER] Access Denied. Role mismatch.");
           return c.json({ error: 'Forbidden: Only admins can upload documents' }, 403);
       }
 

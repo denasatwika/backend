@@ -50,7 +50,7 @@ export async function seedWallets() {
     },
     {
       employeeEmail: "greatta.agatha@example.com",
-      address: "0x9c82068Fe05B7Af566cA458f9a9b78EF68C1a62E",
+      address: "0xf0383f7D36e4e51F28D8a1d7a4025D35e7636117",
       isPrimary: true,
       isVerified: true,
       nickname: "Tata HR",

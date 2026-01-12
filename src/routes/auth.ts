@@ -8,7 +8,7 @@ import { setCookie, getCookie, deleteCookie } from "hono/cookie";
 import { verifyMessage } from "viem";
 
 import { db } from "../db/db";
-import { authNonces, wallets, employees, departments } from "../db/schema";
+import { authNonces, wallets, employees, departments, userSessions } from "../db/schema";
 import { derivePrimaryRole, deriveRoles } from "../lib/employee";
 import type { AuthVariables } from "../types/hono";
 
@@ -253,7 +253,23 @@ export function registerAuthRoutes(
         );
       }
 
-      const token = await signJwt({ sub: emp.id, address });
+      const token = await signJwt({ 
+        sub: emp.id,
+        employeeId: emp.id,
+        address: address,
+        walletAddress: address,
+        role: sessionUser.primaryRole, 
+        level: "EMPLOYEE"
+      });
+
+      const oneDayInMs = 24 * 60 * 60 * 1000;
+      await db.insert(userSessions).values({
+        employeeId: emp.id,
+        walletAddress: address,
+        sessionToken: token,
+        expiresAt: new Date(Date.now() + oneDayInMs),
+        isActive: true
+      });
 
       setCookie(c, COOKIE_NAME, token, {
         httpOnly: true,
