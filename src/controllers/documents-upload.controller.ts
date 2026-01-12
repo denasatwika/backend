@@ -50,7 +50,19 @@ export class DocumentController {
 
       const result = await this.service.uploadFiles(files, employeeId);
 
-      const validatedResponse = UploadResponseSchema.parse(result);
+      const response = {
+          batchId: result.uploadBatchId,
+          uploaded: result.uploaded.map(doc => ({
+              id: doc.id,
+              title: doc.title,
+              status: doc.status,
+              size: doc.sizeBytes,
+              createdAt: doc.createdAt.toISOString(),
+          })),
+          failed: result.failed
+      };
+
+      const validatedResponse = UploadResponseSchema.parse(response);
       return c.json(validatedResponse, 201);
 
     } catch (error) {
@@ -73,15 +85,23 @@ export class DocumentController {
         return c.json({ error: 'Batch not found' }, 404);
       }
 
+      const result = docs.map((doc) => ({
+        id: doc.id,
+        title: doc.title,
+        status: doc.status,
+        size: doc.sizeBytes,
+        createdAt: doc.createdAt instanceof Date ? doc.createdAt.toISOString() : doc.createdAt,
+      }));
+
       const payload = {
             batchId: batchId,            
-            documents: docs,    
-            totalCount: docs.length 
+            documents: result,    
+            totalCount: result.length 
       };
 
       const validatedResponse = BatchResponseSchema.parse(payload);
-
       return c.json(validatedResponse, 200);
+
     } catch (error) {
       logger.error({ err: error }, 'Get Batch Error');
       return c.json({ error: 'Internal Server Error' }, 500);

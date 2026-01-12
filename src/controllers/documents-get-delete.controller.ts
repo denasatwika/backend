@@ -3,6 +3,7 @@ import path from 'path';
 import { logger } from '../utils/logger';
 import { NotFoundError, ValidationError } from '../types/errors-documents';
 import { DocumentGetDeleteService } from '../services/documents-get-delete.service';
+import { toDocumentDTO } from '../utils/documents-mapper';
 
 export class DocumentGetDeleteController {
   constructor(private readonly service = new DocumentGetDeleteService()) {}
@@ -28,30 +29,8 @@ export class DocumentGetDeleteController {
         throw new NotFoundError('Document', id);
       }
 
-      const url = new URL(c.req.url);
-      const baseUrl = `${url.protocol}//${url.host}`;
-      const documentUrl = `${baseUrl}/documents/view/${result.filePath || result.filename}`;
-
-      const response = {
-        id: result.id,
-        title: result.title,
-        status: result.status,
-        mimeType: result.mimeType,
-        size: result.sizeBytes,
-        createdAt: result.createdAt,
-        updatedAt: result.updatedAt,
-        documentUrl: documentUrl,
-        
-        signatories: result.signatories.map(sig => ({
-            id: sig.id,
-            status: sig.status,
-            name: sig.signerName, 
-            role: sig.signerRole,
-            position: sig.position 
-        }))
-      };
-
-      return c.json(response, 200);
+      const baseUrl = `${new URL(c.req.url).protocol}//${new URL(c.req.url).host}`;
+      return c.json(toDocumentDTO(result, baseUrl), 200);
 
     } catch (error) {
       console.error('Error getDetail:', error);

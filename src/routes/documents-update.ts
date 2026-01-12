@@ -1,6 +1,6 @@
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import { UpdateDocumentRequestSchema } from '../utils/documents-validation';
-import { DocumentUpdateController } from '../controllers/documents-update.service';
+import { DocumentUpdateController } from '../controllers/documents-update.controller';
 import { AuthVariables } from '../types/hono';
 import { authMiddleware } from '../auth/middleware';
 

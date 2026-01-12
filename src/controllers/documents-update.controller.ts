@@ -5,6 +5,7 @@ import { AuthVariables } from '../types/hono';
 import { z } from 'zod';
 import { logger } from '../utils/logger';
 import { AppError } from '../types/errors-documents';
+import { toDocumentDTO } from '../utils/documents-mapper';
 
 export class DocumentUpdateController {
   constructor(private readonly service = new DocumentUpdateService()) {}
@@ -22,7 +23,12 @@ export class DocumentUpdateController {
 
       const result = await this.service.updateDocument(docId, validatedBody);
 
-      return c.json(result, 200);
+      if (!result) {
+        return c.json({ error: 'Document not found' }, 404);
+      }
+
+      const baseUrl = `${new URL(c.req.url).protocol}//${new URL(c.req.url).host}`;
+      return c.json(toDocumentDTO(result, baseUrl), 200);
 
     } catch (error) {
       logger.error({ err: error }, 'Update Document Error');

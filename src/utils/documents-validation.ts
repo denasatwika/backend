@@ -2,29 +2,24 @@ import { z } from '@hono/zod-openapi';
 
 export const DocumentSchema = z.object({
   id: z.string().uuid(),
-  batchId: z.string(),
   title: z.string(),
-  filename: z.string(),
   status: z.enum(['draft', 'pending', 'approved', 'rejected']),
   uploaderName: z.string().nullable().optional(),
+
   createdAt: z.union([z.string(), z.date()]).transform((val) => 
-  val instanceof Date ? val.toISOString() : val
-).openapi({
-  type: 'string',
-  format: 'date-time', 
-  example: '2025-12-19T10:00:00.000Z'
-}),
-updatedAt: z.union([z.string(), z.date()]).optional().transform((val) => 
-  val instanceof Date ? val.toISOString() : val
-).openapi({
-  type: 'string',
-  format: 'date-time'
-}),
-  sizeBytes: z.number(),
+    val instanceof Date ? val.toISOString() : val
+  ).openapi({ type: 'string', format: 'date-time' }),
+  
+  updatedAt: z.union([z.string(), z.date()]).optional().transform((val) => 
+    val instanceof Date ? val.toISOString() : val
+  ).openapi({ type: 'string', format: 'date-time' }),
+
+  size: z.number(),    
+  mimeType: z.string().optional(), 
 }).openapi('Document');
 
 export const UploadResponseSchema = z.object({
-  uploadBatchId: z.string(),
+  batchId: z.string(), 
   uploaded: z.array(DocumentSchema),
   failed: z.array(z.object({
     filename: z.string(),
@@ -78,18 +73,16 @@ export const SignerSessionResponseSchema = z.object({
 export const SignatorySchema = z.object({
   id: z.string().uuid(),
   status: z.string(),
-  position: z.string().nullable().optional(),
   signedAt: z.string().nullable().optional(),
   rejectedReason: z.string().nullable().optional(),
-  signerName: z.string().nullable().optional(),
-  signerRole: z.string().nullable().optional(),
+
+  name: z.string().nullable().optional(),
+  role: z.string().nullable().optional(),
+  
+  position: z.any().optional(), 
   userId: z.string().uuid()
 });
 
-export const DocumentDetailResponseSchema = z.object({
-  id: z.string().uuid(),
-  title: z.string(),
-  filename: z.string(),
-  status: z.string(),
+export const DocumentDetailResponseSchema = DocumentSchema.extend({
   signatories: z.array(SignatorySchema)
-});
+}).openapi('DocumentDetailResponse');
