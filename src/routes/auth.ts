@@ -262,15 +262,6 @@ export function registerAuthRoutes(
         level: "EMPLOYEE"
       });
 
-      const oneDayInMs = 24 * 60 * 60 * 1000;
-      await db.insert(userSessions).values({
-        employeeId: emp.id,
-        walletAddress: address,
-        sessionToken: token,
-        expiresAt: new Date(Date.now() + oneDayInMs),
-        isActive: true
-      });
-
       setCookie(c, COOKIE_NAME, token, {
         httpOnly: true,
         secure: false,

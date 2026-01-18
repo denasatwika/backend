@@ -1,16 +1,14 @@
-import type { Context } from 'hono';
+import type { AuthContext } from '../types/hono';
 import { UploadResponseSchema, BatchResponseSchema } from '../utils/documents-validation';
 import { DocumentService } from '../services/documents-upload.service';
-import { AuthVariables } from '../types/hono';
 import { z } from 'zod';
 import { logger } from '../utils/logger';
 
 export class DocumentController {
   constructor(private readonly service = new DocumentService()) {}
 
-  upload = async (c: Context<{ Variables: AuthVariables }>) => {
+  upload = async (c: AuthContext) => {
     try {
-
       const role = c.get('role');
       const employeeId = c.get('employeeId');
 
@@ -29,13 +27,7 @@ export class DocumentController {
       }
 
       const formData = await c.req.parseBody({ all: true })
-
-      // const uploadedByUserId = formData['uploadedByUserId']
       const rawFiles = formData['documentFiles']
-
-    // if (typeof uploadedByUserId !== 'string') {
-    //     return c.json({ error: 'uploadedByUserId (UUID) is required' }, 400)
-    //   }
 
       let files: File[] = []
       if (Array.isArray(rawFiles)) {
@@ -75,10 +67,18 @@ export class DocumentController {
     }
   };
 
-  getByBatchId = async (c: Context) => {
+  getByBatchId = async (c: AuthContext) => {
     const { batchId } = c.req.param();
     
     try {
+      const role = c.get('role');
+      const employeeId = c.get('employeeId');
+      
+      if (!role || role.toLowerCase() !== 'admin') {
+        console.warn(`[SECURITY] Unauthorized access attempt by user ${employeeId} with role ${role}`);
+        return c.json({ error: 'Forbidden: Restricted to Administrators only' }, 403);
+      }
+      
       const docs = await this.service.getByBatchId(batchId);
       
       if (!docs || docs.length === 0) {

@@ -1,9 +1,6 @@
 import { Context, Next } from 'hono'
 import { verify } from 'hono/jwt'
-import { and, eq, gt } from 'drizzle-orm'
 
-import { db } from '../db/db'
-import { userSessions } from '../db/schema'
 
 const authErrors = {
   missingHeader: { error: 'Authorization header missing' } as const,
@@ -12,13 +9,24 @@ const authErrors = {
   secretMissing: { error: 'Authentication failed' } as const,
 }
 
-const IDLE_TIMEOUT_MS = 30 * 60 * 1000;
-
 export async function authMiddleware(c: Context, next: Next) {
   try {
     // Try to get token from Authorization header first
     let token = c.req.header('Authorization')?.replace('Bearer ', '')
 
+    if (token === 'undefined') {
+      token = undefined;
+    }
+  
+    if (!token) {
+      const { getCookie } = await import('hono/cookie')
+      token = getCookie(c, 'access_token')
+    }
+
+    if (!token) {
+      return c.json(authErrors.missingHeader, 401)
+    }
+    
     // If not in header, try to get from cookie
     if (!token) {
       const { getCookie } = await import('hono/cookie')
@@ -50,6 +58,7 @@ export async function authMiddleware(c: Context, next: Next) {
       walletAddress?: string
       role?: string
       level?: string
+      exp?: number
     }
 
     console.log("[DEBUG MIDDLEWARE] Extracted Role:", typedPayload.role);
@@ -58,40 +67,21 @@ export async function authMiddleware(c: Context, next: Next) {
       return c.json(authErrors.invalidToken, 401)
     }
 
-    const session = await db.query.userSessions.findFirst({
-      where: and(
-        eq(userSessions.sessionToken, token),
-        eq(userSessions.isActive, true),
-        gt(userSessions.expiresAt, new Date())
-      ),
-    })
-
-    if (!session) {
-      return c.json(authErrors.sessionMissing, 401)
+    const mockSession = {
+      id: 'stateless-session',
+      employeeId: typedPayload.employeeId,
+      walletAddress: typedPayload.walletAddress,
+      isActive: true,
+      expiresAt: typedPayload.exp ? new Date(typedPayload.exp * 1000) : new Date(Date.now() + 86400000), 
+      lastActivity: new Date()
     }
-
-    const now = new Date().getTime();
-    const lastActivity = session.lastActivity ? new Date(session.lastActivity).getTime() : 0;
-
-    if (now - lastActivity > IDLE_TIMEOUT_MS) {
-      await db.update(userSessions)
-        .set({ isActive: false })
-        .where(eq(userSessions.id, session.id));
-        
-      return c.json({ error: 'Session timed out due to inactivity' }, 401);
-    }
-
-    await db
-      .update(userSessions)
-      .set({ lastActivity: new Date() })
-      .where(eq(userSessions.id, session.id))
 
     c.set('employeeId', typedPayload.employeeId)
     c.set('walletAddress', typedPayload.walletAddress)
     c.set('role', typedPayload.role)
     c.set('level', typedPayload.level)
     c.set('sessionToken', token)
-    c.set('session', session)
+    c.set('session', mockSession)
 
     await next()
   } catch (error) {
