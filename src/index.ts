@@ -32,7 +32,10 @@ import { documentsUpdateRoutes } from "./routes/documents-update";
 import { documentsGetDeleteRoutes } from "./routes/documents-get-delete";
 
 import { registerSignerSessionRoutes } from "./routes/signer-session";
-import { uploadSignatureRoutes } from "./routes/upload-image-signature";
+import { signerUploadSignatureRoutes } from "./routes/signer-upload-signature";
+import { signerGetSignatureRoutes } from "./routes/signer-get-signature";
+
+import { signerGetDeleteRoutes } from "./routes/signer-get-delete";
 
 const env = getEnv();
 
@@ -59,7 +62,7 @@ const app = new OpenAPIHono<{ Variables: AuthVariables }>();
 
 // CORS configuration
 app.use(
-  "*", pinoLogger,
+  "*",
   cors({
     origin: (origin) => {
       // Production: Only allow configured APP_ORIGIN
@@ -89,6 +92,8 @@ app.use(
     allowHeaders: ["Content-Type", "Authorization"],
   }),
 );
+
+app.use("*", pinoLogger);
 
 // Security headers
 app.use("*", async (c, next) => {
@@ -185,7 +190,9 @@ documentsUploadRoutes(app);
 documentsUpdateRoutes(app);
 documentsGetDeleteRoutes(app);
 registerSignerSessionRoutes(app);
-uploadSignatureRoutes(app);
+signerUploadSignatureRoutes(app);
+signerGetDeleteRoutes(app);
+signerGetSignatureRoutes(app);
 
 // Create HTTP server for WebSocket integration
 const server = createServer((req, res) => {

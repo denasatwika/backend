@@ -413,6 +413,13 @@ export const documents = pgTable('documents', {
   uploadedByUserId: uuid('uploaded_by_user_id').references(() => employees.id), 
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow(),
+}, (table) => {
+  return {
+    uploadedByIdx: index('documents_uploaded_by_idx').on(table.uploadedByUserId),
+    batchIdx: index('documents_batch_idx').on(table.batchId),
+    createdAtIdx: index('documents_created_at_idx').on(table.createdAt),
+    statusIdx: index('documents_status_idx').on(table.status),
+  };
 });
 
 export const userSignatures = pgTable('user_signatures', {
@@ -434,4 +441,5 @@ export const signatures = pgTable('signatures', {
     userId: uuid('user_id').references(() => employees.id).notNull(),
     signatureImagePath: varchar('signature_image_path', { length: 256 }).notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });
