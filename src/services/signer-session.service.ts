@@ -120,4 +120,37 @@ export class SignerSessionService {
         documentId: documentId
     };
   }
+
+  async rejectDocument(userId: string, documentId: string, reason: string) {
+    const [taskToReject] = await db.select({ id: userSignatures.id })
+        .from(userSignatures)
+        .where(and(
+            eq(userSignatures.documentId, documentId),
+            eq(userSignatures.userId, userId),
+            eq(userSignatures.status, 'pending')
+        ));
+    
+    if (!taskToReject) {
+        throw new Error('The signature task has not been found or has been completed.');
+    }
+
+    return await db.transaction(async (tx) => {
+        await tx.update(userSignatures)
+            .set({
+                status: 'rejected',
+                rejectedReason: reason,
+                signedAt: new Date()
+            })
+            .where(eq(userSignatures.id, taskToReject.id));
+
+        await tx.update(documents)
+            .set({ 
+                status: 'rejected', 
+                updatedAt: new Date() 
+            })
+            .where(eq(documents.id, documentId));
+
+        return { message: 'Document was successfully rejected.' };
+    });
+  }
 }

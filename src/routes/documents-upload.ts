@@ -44,7 +44,7 @@ export const documentsUploadRoutes = (app: OpenAPIHono<{ Variables: AuthVariable
         500: { description: 'Internal Server Error' },
       },
     }),
-    controller.upload
+    (c) => controller.upload(c)
   );
 
   app.openapi(
@@ -71,6 +71,6 @@ export const documentsUploadRoutes = (app: OpenAPIHono<{ Variables: AuthVariable
         500: { description: 'Internal Server Error' },
       },
     }),
-    controller.getByBatchId
+    (c) => controller.getByBatchId(c)
   );
 };

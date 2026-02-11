@@ -30,7 +30,7 @@ export const signerGetSignatureRoutes = (app: OpenAPIHono<{ Variables: AuthVaria
         404: { description: 'File not found' },
       },
     }),
-    controller.viewSignatureFile
+    (c) => controller.viewSignatureFile(c)
   );
 
   app.use('/signers/*', authMiddleware as any);
@@ -67,6 +67,6 @@ export const signerGetSignatureRoutes = (app: OpenAPIHono<{ Variables: AuthVaria
         500: { description: 'Server Error' },
       },
     }),
-    controller.getSignatureByUserId
+    (c) => controller.getSignatureByUserId(c)
   );
 };

@@ -34,13 +34,13 @@ export function registerSignerSessionRoutes(app: OpenAPIHono<{ Variables: AuthVa
         500: { description: 'Server Error' },
       },
     }),
-      controller.getSigningSession
+      (c) => controller.getSigningSession(c)
   );
 
   app.openapi(
     createRoute({
       method: 'post',
-      path: '/documents/{id}/sign',
+      path: 'signers/documents/{id}/sign',
       tags: ['Signers'],
       summary: 'Apply signature to document',
       security: [{ Bearer: [] }],
@@ -76,6 +76,34 @@ export function registerSignerSessionRoutes(app: OpenAPIHono<{ Variables: AuthVa
         500: { description: 'Server Error' },
       },
     }),
-    controller.signDocument
+    (c) => controller.signDocument(c)
+  );
+
+  app.openapi(
+    createRoute({
+      method: 'post',
+      path: 'signers/documents/{id}/reject',
+      tags: ['Signers'],
+      summary: 'Reject a document signature request',
+      request: {
+        params: z.object({
+          id: z.string().uuid().openapi({ example: 'uuid-dokumen' }),
+        }),
+        body: {
+          content: {
+            'application/json': {
+              schema: z.object({
+                reason: z.string(),
+              }),
+            },
+          },
+        },
+      },
+      responses: {
+        200: { description: 'Document was successfully rejected.' },
+        404: { description: 'Data not found.' },
+      },
+    }),
+    (c) => controller.rejectDocument(c)
   );
 };

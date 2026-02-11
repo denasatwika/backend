@@ -1,4 +1,4 @@
-import type { Context } from 'hono';
+import type { AuthContext } from '../types/hono';
 import { UpdateDocumentRequestSchema } from '../utils/documents-validation';
 import { DocumentUpdateService } from '../services/documents-update.service';
 import { AuthVariables } from '../types/hono';
@@ -6,11 +6,14 @@ import { z } from 'zod';
 import { logger } from '../utils/logger';
 import { AppError } from '../types/errors-documents';
 import { toDocumentDTO } from '../utils/documents-mapper';
+import { eq, desc } from "drizzle-orm";
+import { notifications } from "../db/schema";
+import { db } from '../db/db';
 
 export class DocumentUpdateController {
   constructor(private readonly service = new DocumentUpdateService()) {}
 
-  updateDocument = async (c: Context<{ Variables: AuthVariables }>) => {
+  updateDocument = async (c: AuthContext) => {
     try {
       const docId = c.req.param('id');
       
@@ -53,4 +56,22 @@ export class DocumentUpdateController {
         }, 500);
         };
     }
+
+  getNotifications = async (c: AuthContext) => {
+    const employeeId = c.get('employeeId');
+
+    if (!employeeId) {
+      return c.json({ error: "Unauthorized" }, 401);
+    }
+
+    const result = await db
+      .select()
+      .from(notifications)
+      .where(eq(notifications.userId, employeeId))
+      .orderBy(desc(notifications.createdAt))
+      .limit(50);
+
+    return c.json({ data: result }, 200);
+  };
+
 }

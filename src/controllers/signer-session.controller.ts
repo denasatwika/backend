@@ -76,4 +76,28 @@ export class SignerSessionController {
       return c.json({ error: 'Failed to process signature: ' + error.message }, 500);
     }
   };
+
+  rejectDocument  = async (c: Context) => {
+    const { id: documentId } = c.req.param();
+    const { reason } = await c.req.json();
+
+    if (!documentId || !reason) {
+        return c.json({ error: 'Incomplete data.' }, 400);
+    }
+
+    const employeeId = c.get('employeeId');
+
+      if (!employeeId) return c.json({ error: 'Unauthorized' }, 401);
+
+    try {
+        const result = await signerSessionService.rejectDocument(employeeId, documentId, reason);
+        return c.json(result, 200);
+    } catch (error: any) {
+      console.error(`[RejectDocument] Error: ${error.message}`);
+      return c.json(
+        { error: error.message || 'Internal Server Error' }, 
+        error.status || 500
+      );
+    }
+  }
 }

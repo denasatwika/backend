@@ -1,5 +1,5 @@
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
-import { UpdateDocumentRequestSchema } from '../utils/documents-validation';
+import { UpdateDocumentRequestSchema, NotificationSchema } from '../utils/documents-validation';
 import { DocumentUpdateController } from '../controllers/documents-update.controller';
 import { AuthVariables } from '../types/hono';
 import { authMiddleware } from '../auth/middleware';
@@ -7,7 +7,9 @@ import { authMiddleware } from '../auth/middleware';
 export const documentsUpdateRoutes = (app: OpenAPIHono<{ Variables: AuthVariables }>) => {
   const controller = new DocumentUpdateController();
 
+  app.use('/signers/*', authMiddleware as any);
   app.use('/documents/*', authMiddleware as any);
+
   app.openapi(
     createRoute({
       method: 'patch',
@@ -35,6 +37,31 @@ export const documentsUpdateRoutes = (app: OpenAPIHono<{ Variables: AuthVariable
         500: { description: 'Server Error' },
       },
     }),
-    controller.updateDocument
+    (c) => controller.updateDocument(c)
+  );
+
+  app.openapi(
+    createRoute({
+      method: 'get',
+      path: '/signers/notifications',
+      tags: ['Documents'],
+      summary: 'Get document signers notifications',
+      responses: {
+        200: {
+          description: 'List of notifications',
+          content: {
+            'application/json': {
+              schema: z.object({
+                data: z.array(NotificationSchema),
+              }),
+            },
+          },
+        },
+        401: { 
+          description: 'Unauthorized' 
+        },
+      },
+    }),
+    (c) => controller.getNotifications(c)
   );
 };

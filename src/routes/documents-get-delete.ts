@@ -7,9 +7,9 @@ import { authMiddleware } from '../auth/middleware';
 export const documentsGetDeleteRoutes = (app: OpenAPIHono<{ Variables: AuthVariables }>) => {
   const controller = new DocumentGetDeleteController();
 
-    app.use('/documents/*', authMiddleware as any);
+  app.use('/documents/*', authMiddleware as any);
     app.openapi(
-        createRoute({
+      createRoute({
         method: 'get',
         path: '/documents',
         tags: ['Documents'],
@@ -25,12 +25,12 @@ export const documentsGetDeleteRoutes = (app: OpenAPIHono<{ Variables: AuthVaria
             },
             500: { description: 'Server Error' },
         },
-        }),
-        controller.getAll
+      }),
+        (c) => controller.getAll(c)
     );
 
     app.openapi(
-        createRoute({
+      createRoute({
         method: 'get',
         path: '/documents/{id}',
         tags: ['Documents'],
@@ -53,11 +53,11 @@ export const documentsGetDeleteRoutes = (app: OpenAPIHono<{ Variables: AuthVaria
             500: { description: 'Server Error' },
         },
         }),
-        controller.getById
+        (c) => controller.getById(c)
     );
 
     app.openapi(
-        createRoute({
+      createRoute({
         method: 'get',
         path: '/documents/view/{filename}',
         tags: ['Documents'],
@@ -84,11 +84,11 @@ export const documentsGetDeleteRoutes = (app: OpenAPIHono<{ Variables: AuthVaria
             500: { description: 'Server Error' },
         },
         }),
-        controller.viewFile
+        (c) => controller.viewFile(c)
     );
 
     app.openapi(
-        createRoute({
+      createRoute({
         method: 'delete',
         path: '/documents/:id',
         tags: ['Documents'],
@@ -111,6 +111,6 @@ export const documentsGetDeleteRoutes = (app: OpenAPIHono<{ Variables: AuthVaria
             500: { description: 'Server Error' },
         },
         }),
-        controller.delete
+        (c) => controller.delete(c)
     );
 };

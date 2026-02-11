@@ -165,6 +165,31 @@ export class WebSocketService {
   }
 
   /**
+   * Send message to a specific user by userId
+   */
+  public sendMessage(userId: string, message: any) {
+    console.log(`[WS Debug] Attempting to send to ${userId}. Total clients: ${this.clients.size}`);
+    let sent = false;
+    this.clients.forEach((client) => {
+      console.log(`[WS Debug] Connected Client UID: ${client.userId}, State: ${client.ws.readyState}`);
+      if (client.userId === userId) {
+        this.sendToClient(client.ws, {
+          type: message.type || "APPROVAL_COUNT_UPDATE",
+          payload: message.payload || message,
+          timestamp: Date.now(),
+        });
+        sent = true;
+      }
+    });
+
+    if (sent) {
+      console.log(`[WebSocket] Message sent to user ${userId}`);
+    } else {
+      console.log(`[WebSocket] User ${userId} not found or not connected`);
+    }
+  }
+
+  /**
    * Broadcast message to all connected clients
    */
   broadcast(message: WSMessage) {

@@ -86,3 +86,12 @@ export const SignatorySchema = z.object({
 export const DocumentDetailResponseSchema = DocumentSchema.extend({
   signatories: z.array(SignatorySchema)
 }).openapi('DocumentDetailResponse');
+
+export const NotificationSchema = z.object({
+  id: z.string().uuid(),
+  status: z.string(),
+  title: z.string(),
+  documentId: z.string().uuid().nullable(),
+  isRead: z.boolean(),
+  createdAt: z.string(),
+});

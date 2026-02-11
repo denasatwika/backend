@@ -1,10 +1,11 @@
 import { db } from '../db/db';
-import { documents, userSignatures, employees } from '../db/schema';
+import { documents, userSignatures, employees, notifications } from '../db/schema';
 import { eq, type InferInsertModel } from 'drizzle-orm';
 import { join, extname } from 'path';
 import { mkdir } from 'fs/promises';
 import { NotFoundError } from '../types/errors';
 import { logger } from '../utils/logger';
+import { websocketService } from "./websocket.service";
 
 export class DocumentUpdateService {
   private storagePath = join(process.cwd(), 'storage', 'documents');
@@ -72,6 +73,7 @@ export class DocumentUpdateService {
     const signatories = await db
       .select({
         id: userSignatures.id,
+        userId: userSignatures.userId,
         status: userSignatures.status,
         position: userSignatures.position,
         signerName: employees.fullName,
@@ -81,6 +83,29 @@ export class DocumentUpdateService {
       .leftJoin(employees, eq(userSignatures.userId, employees.id))
       .where(eq(userSignatures.documentId, docId));
 
+    if (data.signers && data.signers.length > 0) {
+      for (const signer of signatories) {
+        if (signer.status === 'pending') {
+          const [notif] = await db.insert(notifications).values({
+            userId: signer.userId,
+            status: "Menunggu Aksi",
+            title: finalDoc?.title || "Tanpa Judul",
+            documentId: docId,
+          }).returning();
+
+          websocketService.sendMessage(signer.userId, {
+            type: "NEW_DOCUMENT_ASSIGNED",
+            payload: {
+              status: notif.status,
+              title: notif.title,
+              documentId: notif.documentId,
+              timestamp: notif.createdAt.toISOString()
+            }
+          });
+        }
+      }
+    }
+    
     return {
         ...finalDoc,
         signatories

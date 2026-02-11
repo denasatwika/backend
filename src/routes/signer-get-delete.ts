@@ -38,6 +38,6 @@ export const signerGetDeleteRoutes = (app: OpenAPIHono<{ Variables: AuthVariable
         },
       },
     }),
-    controller.getAllDocuments
+    (c) => controller.getAllDocuments(c)
   );
 };

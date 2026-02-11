@@ -45,7 +45,7 @@ export const signerUploadSignatureRoutes = (app: OpenAPIHono<{ Variables: AuthVa
         500: { description: 'Server Error' },
       },
     }),
-    controller.uploadImageSignature
+    (c) => controller.uploadImageSignature(c)
   );
 
   app.openapi(
@@ -77,6 +77,6 @@ export const signerUploadSignatureRoutes = (app: OpenAPIHono<{ Variables: AuthVa
         500: { description: 'Server Error' },
       },
     }),
-    controller.uploadCanvasSignature
+    (c) => controller.uploadCanvasSignature(c)
   );
 };

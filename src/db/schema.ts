@@ -443,3 +443,13 @@ export const signatures = pgTable('signatures', {
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });
+
+export const notifications = pgTable('notifications', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  userId: uuid('employee_id').references(() => employees.id).notNull(),
+  status: text('status').notNull(),
+  title: text('title').notNull(),
+  documentId: uuid('document_id').references(() => documents.id),
+  isRead: boolean('is_read').default(false),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+});
